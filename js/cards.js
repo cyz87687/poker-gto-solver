@@ -141,6 +141,35 @@ export function classLabel(i, j) {
   if (i === j) return RANKS[i] + RANKS[j];
   return RANKS[Math.max(i, j)] + RANKS[Math.min(i, j)] + (i > j ? 's' : 'o');
 }
+/**
+ * V1.22：组合的「绝对强度」评分（0~100+，越大越强）。
+ * 这是纯手牌强弱（不含同花/顺子成牌率的粗略加成），用于：
+ *   ① 对手范围派生时的强度排序（range-by-action 的 narrowRangeTop）；
+ *   ② 对手下注范围的「价值带 / 诈唬带」切分（solver-core 的 focusStrategy）。
+ * 关键序：AA > KK > QQ > JJ > AKs > AQs > AKo > AJs > KQs（AKs 不再压过 AA）。
+ */
+export function rankStrength(hi, lo, suited) {
+  if (hi === lo) return 100 - (12 - hi) * 3;          // 口袋对：22=64 … AA=100
+  const gap = hi - lo;
+  let s;
+  if (hi === 12) s = 86 - (11 - lo) * 1.5;           // AK 86 / AQ 84.5 / AJ 83 / AT 81.5 …
+  else if (hi === 11) s = 82 - (10 - lo) * 1.5;      // KQ 82 / KJ 80.5 / KT 79 …
+  else if (hi === 10) s = 78 - (9 - lo) * 1.5;       // QJ 78 / QT 76.5 …
+  else if (hi === 9) s = 74 - (8 - lo) * 1.5;        // JT 74 …
+  else if (hi === 8) s = 70 - (7 - lo) * 1.5;        // T9 70 …
+  else s = 60 + lo * 1.2 + (gap <= 2 ? 3 : 0);       // 其余：低张连张
+  if (suited) s += 2.5;                              // 同花加成
+  if (gap >= 3) s -= 1.5;                            // 间隔惩罚（越大越差）
+  if (gap >= 5) s -= 1.5;
+  if (hi <= 10 && gap <= 2) s += 2;                  // 有成顺可能
+  return s;
+}
+/** 具体两张牌的绝对强度（自动识别同花） */
+export function comboStrength(c1, c2) {
+  const a = rankOf(c1), b = rankOf(c2);
+  const hi = Math.max(a, b), lo = Math.min(a, b);
+  return rankStrength(hi, lo, suitOf(c1) === suitOf(c2));
+}
 /** 展开为 1326 组合（剔除与 used 冲突的组合），按权重过滤 */
 export function matrixToCombos(matrix, used = [], minWeight = 0.02, cap = 420) {
   const blocked = new Set(used);
@@ -222,7 +251,16 @@ function pickWeighted(combos, rng) {
  *  V1.15 性能与精度：牌堆一次构建 + 部分洗牌（原实现每采样一次重建 52 张牌堆并分配数组），
  *  对手组合改用累积权重二分抽样，避免每次遍历整个范围求权重和。
  *  抽样分布与原实现等价，但把翻前权益的采样数从 96 提到 256 成为可承受的代价。 */
-export function comboEquityVsRange(combo, villainCombos, board, samples, rng) {
+/**
+ * combo 对 villainCombos（组合数组）的摊牌权益（蒙特卡洛）。
+ * ⚠ 契约：第一个参数 combo 必须「恰好 2 张牌」——多传元素会被 eval7 当成牌，
+ *   把权重（1）当成 '2♦' 塞进牌面，导致权益全面失真（V1.22 修掉的两个历史 bug 之一）。
+ *   第二个参数必须是「组合的数组」，不能写成扁平数组 [c0,c1,1]（那样 filter 会拿到数字，
+ *   权重求和变 NaN，权益随机化）。
+ * @param exclude 额外从补牌牌堆中排除的牌（当第二参数是「已知的一手牌」时，
+ *   必须把该手牌排除，否则补牌可能撞出重复牌，导致那些样本被丢弃 → 权益有偏）。
+ */
+export function comboEquityVsRange(combo, villainCombos, board, samples, rng, exclude = null) {
   const blocked = new Set([...combo, ...board]);
   const vc = villainCombos.filter(c => !blocked.has(c[0]) && !blocked.has(c[1]));
   if (!vc.length) return 0.5;
@@ -234,7 +272,7 @@ export function comboEquityVsRange(combo, villainCombos, board, samples, rng) {
     for (const v of vc) { const vs = eval7([...v.slice(0, 2), ...board]); eq += hs > vs ? 1 : hs < vs ? 0 : 0.5; n++; }
   } else {
     const need = 5 - board.length;
-    const pool = deckExcluding([...combo, ...board]);
+    const pool = deckExcluding([...combo, ...board, ...(exclude || [])]);
     const nPool = pool.length;
     if (!nPool) return 0.5;
     const work = pool.slice();

@@ -6,12 +6,12 @@
  */
 import {
   matrixToCombos, comboEquityVsRange, bucketize, buildEquityMatrix,
-  deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel
-} from './cards.js?v=1.21.0';
-import { applyArchetypeToRange } from './range-by-action.js?v=1.21.0';
+  deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel, comboClass, comboStrength
+} from './cards.js?v=1.22.0';
+import { applyArchetypeToRange } from './range-by-action.js?v=1.22.0';
 import {
   ARCHETYPE_PARAMS, rangeConditionParams, foldToRaiseByStreet, streetAdjustedRangeCondition
-} from './archetypes.js?v=1.21.0';
+} from './archetypes.js?v=1.22.0';
 
 export const N_BUCKETS = 10;
 /* V1.15：画像参数集中到 archetypes.js，solver-core 与范围派生层共用同一份口径 */
@@ -693,6 +693,19 @@ export function solveCore(req, onProgress = () => {}) {
   const rangeCondRaw = rangeConditionParams(req.mode, req.archetype, req.intensity);
   const rangeCond = streetAdjustedRangeCondition(rangeCondRaw, board.length);
   ctx.rangeCondition = rangeCond;
+  /* V1.22-②③：把 Hero 范围透给 focusStrategy ——
+   * 价格闸门必须用「对手对 Hero 范围」的权益（对手不知道 Hero 的牌），
+   * 不能用「对手对 Hero 这手牌」的先知视角权益。详见 focusStrategy 内的说明。 */
+  ctx.heroCombosForFocus = heroCombos;
+  /* V1.22-⑥：价格闸门的权益基准改用「对手眼中的 Hero 范围」（按翻前应对档收窄）。
+   * 对手只知道 Hero 跟了 3bet，不知道这是位置预设的开池范围 —— 用开池范围算会把
+   * 对手所有组合的权益系统性抬高，弃牌率接近 0，Hero 的大尺度加注 EV 被虚抬。 */
+  let heroGateCombos = null;
+  if (req.heroGateRange) {
+    const gc = matrixToCombos(req.heroGateRange, blockedShared, 0.02, 260);
+    if (gc.length) heroGateCombos = gc;
+  }
+  ctx.heroGateCombos = heroGateCombos;
   if (board.length > 0) {
     const eqOf = new Map();
     villainCombos.forEach((c, i) => eqOf.set(c, villainEq[i]));
@@ -810,6 +823,10 @@ export function solveCore(req, onProgress = () => {}) {
   const exp = makeCtx(req, Math.max(8000, Math.round(itersRun * 0.6)));
   exp.E = ctx.E; exp.E_call = ctx.E_call; exp.E_raise = ctx.E_raise; exp.implied = ctx.implied;
   exp.rangeCondition = ctx.rangeCondition;
+  /* V1.22-②：exploit 档必须与 GTO 档用同一套「对手对 Hero 范围」的权益口径，
+   * 否则价格闸门会退化回先知视角（对手知道 Hero 的牌），弃牌率虚高、加注 EV 假性转正。 */
+  exp.heroCombosForFocus = heroCombos;
+  exp.heroGateCombos = ctx.heroGateCombos;
   exp.pH = pH; exp.pV = pV; exp.locked = true; exp.baseNodes = ctx.nodes;
   const expRoot = makeRoot(req);
   const expItersRun = runCFR(exp, expRoot, (p, l, info) => onProgress(0.83 + p * 0.15, l, {
@@ -907,20 +924,152 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
     const board = req.board || [];
     const facing = Math.min(req.facingBet, req.stack || Infinity);
     const pot = req.pot;
-    // 范围条件化参数：call 用下注范围(价值+诈唬)，raise 被跟注用纯价值范围
+    // 范围条件化参数：call 用下注范围(价值+诈唬)，raise 被跟注用「实际会跟注」的子集
     const vc = eqCtx.villainCombos;
-    const veq = vc.map(c => comboEquityVsRange(c, combos, board, 128, mulberry32(20261119)));
-    const sorted = vc.map((c, i) => ({ c, eq: veq[i] })).sort((x, y) => y.eq - x.eq);
-    const nV = Math.max(1, Math.round(sorted.length * rc.betValueFrac));
-    const nB = Math.max(0, Math.round(sorted.length * rc.betBluffFrac));
-    // V1.17 解耦：contSet 不再用「全范围 top callContinueFrac」，
-    // 而是「cbet 价值子集内的更强子集」= 全范围 top contTopFrac（betValueFrac × continueValueFrac）。
-    // 这样被跟注范围强度与「翻后弃牌率」彻底脱钩：TAG 即使少弃，被跟注也只剩顶级价值牌。
-    const nCont = Math.max(1, Math.round(sorted.length * rc.contTopFrac));
-    const betSet = [...sorted.slice(0, nV), ...sorted.slice(-nB)].map(x => [x.c[0], x.c[1], 1]);
-    const contSet = sorted.slice(0, nCont).map(x => [x.c[0], x.c[1], 1]);
+    /* V1.22：价值带/诈唬带改「类别级 + 绝对强度」切分
+     *  旧实现两处错误：
+     *   ① 用 comboEquityVsRange(c, combos, ...) 计算「对手对 Hero 范围的权益」来排序，
+     *      但 c 是 3 元素数组 [牌,牌,权重] → 权重被当成牌塞进 eval7，权益全面失真；
+     *   ② 「相对 Hero 的强弱」被误当「绝对强弱」，且按组合数切分会切在类别中间（任意截断）。
+     *  新口径：按 rankStrength 排「绝对强度」，再按「类别」成带切分：
+     *   价值带 = 最强的 nValCls 个类别；诈唬带 = 最弱的 nBluffCls 个类别；中间段 = 不下注的手。
+     *   类别级切分保证不会出现「半个 QQ 类别」这种任意截断。
+     */
+    const clsMap = new Map();
+    for (const c of vc) {
+      const cls = comboClass(c[0], c[1]);
+      const key = cls[0] + '-' + cls[1];
+      let g = clsMap.get(key);
+      if (!g) { g = { key, cls, s: comboStrength(c[0], c[1]), combos: [] }; clsMap.set(key, g); }
+      g.combos.push(c);
+    }
+    const clsList = [...clsMap.values()].sort((a, b) => b.s - a.s);
+    const nCls = clsList.length;
+    const nValCls = Math.max(1, Math.min(nCls, Math.round(nCls * rc.betValueFrac)));
+    const nBluffCls = Math.max(1, Math.min(nCls, Math.round(nCls * rc.betBluffFrac)));
+    const betKeys = new Set();
+    for (const g of clsList.slice(0, nValCls)) for (const c of g.combos) betKeys.add(c[0] * 1000 + c[1]);
+    for (const g of clsList.slice(-nBluffCls)) for (const c of g.combos) betKeys.add(c[0] * 1000 + c[1]);
+    const betSet = vc.filter(c => betKeys.has(c[0] * 1000 + c[1]))
+      .sort((a, b) => comboStrength(b[0], b[1]) - comboStrength(a[0], a[1]));
+    // 继续范围（旧口径兜底，仅当动作集里没有加注/全下时用于汇报 eqCont）
+    const nCont = Math.max(1, Math.round(betSet.length * (rc.contTopFrac || 0.6)));
+    const contSet = betSet.slice(0, nCont);
     const eqCall = betSet.length ? comboEquityVsRange(hc, betSet, board, 2048, mulberry32(777)) : eqFocus;
-    const eqCont = contSet.length ? comboEquityVsRange(hc, contSet, board, 2048, mulberry32(777)) : eqFocus;
+    const eqContLegacy = contSet.length ? comboEquityVsRange(hc, contSet, board, 2048, mulberry32(777)) : eqFocus;
+
+    /* V1.22-②③：对手响应模型（价格驱动 + 风格只调节「临界组合」）
+     *
+     * 旧口径的两处错误（深码 QQ 面对 212 BB 大注、底池 636 的节点）：
+     *   ② 弃牌率 foldP = 1 − postflopContinueFrac 是固定画像值（GTO 0.35），与价格无关。
+     *      但该节点对手只需再投 76 赢 1000 底池 → 盈亏平衡权益仅 7.6%，
+     *      对手范围内没有任何组合的权益低于 7.6% → 理性弃牌率为 0。
+     *      用 0.35 把全下 EV 从 ~252 虚抬到 ~386（+134 BB）。
+     *   ③ 「被跟注」权益用 eqCont（对手 top-contTopFrac 最强组合）代表，
+     *      但对手跟注门槛只有 7.6%，实际会拿整个范围跟注 → 真实被跟注权益 ≈ 全范围权益。
+     *      ②③ 偏差方向相反，必须同时修正，否则会把全下从「不划算」翻转成「划算」。
+     *
+     * V1.22 新口径（对手面对 Hero 的加注/全下）：
+     *   ① 价格闸门：对手需再投 oppToCall 赢 potIfCall → 盈亏平衡权益 needEquity = oppToCall / potIfCall。
+     *      对手组合 c 对 Hero 这手牌的权益 ec 分三档：
+     *        ec ≥ needEquity × CONFIRM(1.5) → 「明显划算」→ 继续（绝不弃牌，物理封顶）
+     *        needEquity ≤ ec < 1.5×needEquity → 「临界」→ 由风格 postflopContinueFrac 决定
+     *        ec < needEquity → 「不划算」→ 弃牌（物理下限）
+     *   ② 弃牌率 foldP = 1 − 继续组合占比。风格只作用于「临界」组合，
+     *      所以价格便宜到荒谬时（深码超额下注）弃牌率被物理压到 0，而不是固定画像值 0.35。
+     *   ③ 被跟注范围 respSet = 明显划算 ∪ 风格选中的临界组合，必然是 betSet 的子集，
+     *      与 CALL 分支的「对手下注范围」同源 —— 两个分支不再口径打架
+     *      （V1.22 初版 TAG 档出现「全下 100%」，正是因为 CALL 用 betSet 权益、
+     *       RAISE 用全范围权益，两个分支各算各的）。
+     */
+    const heroPair = [hc[0], hc[1]];
+    /* V1.22-②③ 价格闸门的权益口径（重要，勿退回手牌级）：
+     *
+     * 初版用「对手组合 c 对 Hero 这手牌」的权益（手牌级）来判定对手是否跟注，
+     * 隐含假设「对手知道 Hero 的两张牌」——这是先知视角（clairvoyant），物理上不成立：
+     * 对手面对 Hero 的加注时，只知道 Hero 的**范围**，不知道 Hero 拿的是哪张牌。
+     *
+     * 后果实测（翻牌 K4 vs TAG 剥削档，pot 26.4 / facing 8.8）：
+     *   手牌级：对手中位权益仅 14% → 几乎全范围被判「打不过 → 弃牌」→ foldP 高达 0.571
+     *           → 加注 EV 转正（+9.93 BB），与 V1.17 契约「TAG 造池不划算」直接冲突。
+     *   范围级：对手中位权益 68% → 绝大多数组合的权益高于跟注门槛 → 理性弃牌率骤降
+     *           → 加注 EV 恢复为负，与 V1.17 契约一致。
+     *
+     * 正确口径：对手组合 c 对 **Hero 范围**（heroCombos）的权益 —— 即对手视角的
+     * 「我面对的范围有多强」。这与 solver 主体里已有的 villainEq（对手对 Hero 范围权益）同源，
+     * 但 focusStrategy 内需按手牌级精度重算（独立 rng，不消耗主流序列）。
+     */
+    const heroRangeCombos = (ctx && (ctx.heroGateCombos || ctx.heroCombosForFocus)) || null;
+    const veqHero = vc.map(c => {
+      if (heroRangeCombos && heroRangeCombos.length) {
+        // 范围级：对手组合 c 对 Hero 全范围的权益
+        return comboEquityVsRange([c[0], c[1]], heroRangeCombos, board, 256, mulberry32(20261120), [heroPair[0], heroPair[1]]);
+      }
+      // 兜底：无 Hero 范围上下文时才退化到手牌级（仅单点权益）
+      return comboEquityVsRange([c[0], c[1]], [[heroPair[0], heroPair[1], 1]], board, 256, mulberry32(20261120), [heroPair[0], heroPair[1]]);
+    });
+    const eqOf = new Map();
+    vc.forEach((c, i) => eqOf.set(c[0] * 1000 + c[1], veqHero[i]));
+    const styleContFrac = rc.postflopContinueFrac != null ? rc.postflopContinueFrac
+      : (rc.callContinueFrac != null ? rc.callContinueFrac : 0.65);
+    const PRICE_CONFIRM = 1.5; // 「明显划算」确认倍数：ec ≥ needEquity × 1.5 视为不会弃
+    /* V1.22-⑤：对手「再加注（4bet/5bet）」分支 —— 本轮定位到的第 5 个结构性缺口。
+     *
+     * 原模型只有「弃牌 / 跟注」两档，把对手的最强牌（AA/KK/AK）当成「愿意跟注 Hero 的加注」，
+     * 于是 Hero 用弱牌大幅加注时凭空多出一整条「被最强牌跟注但我仍有 60%+ 权益」的分支，
+     * 把加注 EV 顶到虚高。实测（翻牌 K4 / pot 26.4 / facing 8.8 / 后手 91.2）：
+     *   · 加注至 44.0 BB（底池的 1.67 倍、48% 后手）EV 被算成 +23.4 BB，成为最优动作；
+     *   · 现实里对手的 AA/KK/AK 面对这一加注是 4bet/5bet，Hero 只能弃牌，
+     *     这条分支的 EV 是 −44 BB（投入沉没），会直接把大幅加注打成负 EV。
+     *
+     * 物理判据：对手组合 c 对 Hero **范围**的权益 ec ≥ RR_MONSTER(0.72) 时，
+     * 它是「怪物牌」，面对加注选择再加注而不是跟注（再加注能让 Hero 弃牌、拿更大的池）。
+     * 该门槛用「对手对 Hero 范围」的权益（范围级，非先知视角），与价格闸门同源。
+     * Hero 全下时对手无从再加注 → rrSet 为空。
+     */
+    const RR_MONSTER = 0.72;
+    /** Hero 面对对手再加注时「继续跟注」所需的安全边际（单街模型看不到 5bet 与后续街） */
+    const RR_SAFETY = 1.5;
+    /** 某个加注/全下金额下，对手的跟注门槛、弃牌率、被跟注权益与再加注分支 */
+    const opponentResponse = (invest, isAllIn) => {
+      const oppToCall = Math.max(0, invest - facing);
+      const potIfCall = pot + invest + oppToCall;
+      const needEquity = potIfCall > 0 ? oppToCall / potIfCall : 0;
+      const margin = needEquity * PRICE_CONFIRM;
+      // Hero 全下 / 对手后手不足 → 对手无法再加注
+      const canReRaise = !isAllIn && Number(req.stack) > invest + 0.5;
+      const callSet = [], rrSet = [], marginal = [];
+      for (const c of betSet) {
+        const ec = eqOf.get(c[0] * 1000 + c[1]);
+        if (ec == null) { callSet.push(c); continue; }
+        if (ec < needEquity) continue;              // 理性弃牌（物理下限，不入任何继续集合）
+        if (canReRaise && ec >= RR_MONSTER) { rrSet.push(c); continue; }  // 怪物牌 → 再加注
+        if (ec >= margin) callSet.push(c);          // 明显划算 → 跟注
+        else marginal.push(c);                      // 临界 → 风格决定
+      }
+      // 临界组合按「对 Hero 的权益」降序，风格取前 styleContFrac 继续
+      // → TAG 继续人多但范围更弱，LAG 继续人少但更强（V1.17 的解耦语义保留）。
+      marginal.sort((a, b) => (eqOf.get(b[0] * 1000 + b[1]) || 0) - (eqOf.get(a[0] * 1000 + a[1]) || 0));
+      const mKeep = Math.round(marginal.length * styleContFrac);
+      const keptMarginal = marginal.slice(0, mKeep);
+      const droppedMarginal = marginal.length - mKeep;
+      const callCombos = callSet.concat(keptMarginal);
+      const n = betSet.length || 1;
+      // 弃牌 = 价格不划算的组合 + 临界但风格放弃的组合
+      const foldP = Math.min(1, (betSet.length - callCombos.length - rrSet.length + droppedMarginal) / n);
+      const callP = callCombos.length / n;
+      const rrP = rrSet.length / n;
+      const eqCont = callCombos.length ? comboEquityVsRange(hc, callCombos, board, 2048, mulberry32(777)) : 0;
+      const eqRR = rrSet.length ? comboEquityVsRange(hc, rrSet, board, 2048, mulberry32(778)) : 0;
+      const rationalShare = betSet.length ? (callCombos.length + rrSet.length) / betSet.length : 0;
+      return {
+        oppToCall, potIfCall, needEquity, margin, foldP, contFrac: 1 - foldP, callP, rrP,
+        respCombos: callCombos.length, eqCont, eqRR, priceContFrac: rationalShare,
+        comfortable: callSet.length, marginal: marginal.length, rrCombos: rrSet.length,
+        callCombos, rrSet
+      };
+    };
+    const investOf = (a) => (a.raiseTo != null ? a.raiseTo : (a.amount || 0) + facing);
     // 隐含赔率按「手牌级提升潜力」算，而非桶均权益（高权益桶里的 KK 无提升空间，
     // 但同桶的 K4 击中 4 可成两对——桶均值会把这种差异抹平）。
     // 采样 1 张 turn：eq_next 相对 eq_now 的正向提升均值 × 有效后手 × 实现系数。
@@ -941,6 +1090,43 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
         implied = (gain / Math.max(1, m)) * (Number(req.stack) || 0) * realization;
       }
     }
+    // 加注/全下的三分支记账（V1.22-②③⑤）：拆成 fold / call / rr 三段，便于结果页与自测核对
+    const raiseEvParts = (a) => {
+      const to = investOf(a);
+      const invest = to; // Hero 本街总投入（含已投入与跟注段）
+      const resp = opponentResponse(invest, a.type === 'ALLIN');
+      const foldP = resp.foldP, callP = resp.callP, rrP = resp.rrP;
+      // V1.20 记账修正：pot = req.pot 已含对手这手下注额 facing
+      //   · 对手弃牌：底池 = pot + invest，Hero 赢回自己的投入 → 净收益 = pot
+      //     （旧式 pot - (to - facing) 漏算了自己多投的那段，虚低弃牌分支）
+      //   · 对手跟注：对手再补 (invest - facing) → 底池 = pot + invest + (invest - facing)
+      //     （旧式 pot + invest*2 多算了一个 facing，虚高被跟注分支）
+      const potIfFold = pot + invest;
+      const potIfCall = resp.potIfCall;
+      const eqCont = resp.eqCont;
+      const foldPart = foldP * (potIfFold - invest);
+      const callPart = callP * (eqCont * potIfCall - invest);
+      let rrPart = 0, rrDetail = null;
+      if (rrP > 0) {
+        /* V1.22-⑤ 再加注分支：对手 4bet/5bet，Hero 要么弃牌（投入沉没 → −invest），
+         * 要么跟注。跟注是否划算按底池赔率判定：Hero 跟注额 heroCall 进入底池 potFinal，
+         * 需要 eqRR × potFinal > heroCall 才继续（等价于 eqRR > heroCall / potFinal）。
+         * 另加 1.5 倍安全边际：本模型是单街近似，看不到对手 5bet 与后续街的再施压，
+         * 「继续」必须留出额外缓冲，否则会把「被再加注后仍跟注」高估成稳赚。 */
+        const oppStack = Number(req.oppStack) > 0 ? Number(req.oppStack) : (Number(req.stack) || Infinity);
+        const rrTo = Math.min(2 * invest - facing, Math.max(invest + 0.5, oppStack));
+        const villainAdded = Math.max(0, rrTo - facing);
+        const heroCall = Math.max(0, rrTo - invest);
+        const potFinal = pot + invest + villainAdded + heroCall;
+        const needHeroRR = potFinal > 0 ? heroCall / potFinal : 1;
+        const evContinue = resp.eqRR * potFinal - rrTo;
+        const heroFolds = resp.eqRR < needHeroRR * RR_SAFETY;
+        const evRR = heroFolds ? -invest : Math.max(evContinue, -invest);
+        rrPart = rrP * evRR;
+        rrDetail = { rrTo, villainAdded, heroCall, potFinal, needHeroRR, evContinue, evRR, heroFolds };
+      }
+      return { ev: foldPart + callPart + rrPart, foldPart, callPart, rrPart, foldP, callP, rrP, invest, potIfCall, rrDetail };
+    };
     // 各动作手牌级 EV（BB）
     const evOf = (a) => {
       if (a.type === 'FOLD') return 0;
@@ -949,22 +1135,7 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
         const amt = a.amount != null ? a.amount : facing;
         return eqCall * (pot + amt) - amt + implied;
       }
-      if (a.type === 'RAISE' || a.type === 'ALLIN') {
-        // V1.17 解耦：弃牌率只由「翻后继续率」决定（TAG 强范围少弃→foldP 低；LAG 空气多→foldP 高），
-        // 与「被跟注面对多强范围」（eqCont，已用 contTopFrac）互相独立。
-        const to = a.raiseTo != null ? a.raiseTo : (a.amount || 0) + facing;
-        const invest = to; // Hero 本街总投入（含已投入与跟注段）
-        const callP = rc.postflopContinueFrac != null ? rc.postflopContinueFrac : rc.callContinueFrac;
-        const foldP = 1 - callP;
-        // V1.20 记账修正：pot = req.pot 已含对手这手下注额 facing
-        //   · 对手弃牌：底池 = pot + invest，Hero 赢回自己的投入 → 净收益 = pot
-        //     （旧式 pot - (to - facing) 漏算了自己多投的那段，虚低弃牌分支）
-        //   · 对手跟注：对手再补 (invest - facing) → 底池 = pot + invest + (invest - facing)
-        //     （旧式 pot + invest*2 多算了一个 facing，虚高被跟注分支）
-        const potIfFold = pot + invest;
-        const potIfCall = pot + invest + Math.max(0, invest - facing);
-        return foldP * (potIfFold - invest) + callP * (eqCont * potIfCall - invest);
-      }
+      if (a.type === 'RAISE' || a.type === 'ALLIN') return raiseEvParts(a).ev;
       return 0;
     };
     const evs = acts.map(evOf);
@@ -979,13 +1150,57 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
     const w = evs.map(v => Math.exp((v - maxEv) / temp));
     const wsum = w.reduce((a, x) => a + x, 0);
     sr = roundedFreqs(w.map(x => x / wsum));
+    // 诊断：以「EV 最高的加注/全下动作」汇报对手的跟注/弃牌结构（V1.22）
+    const raiseDiag = acts.map((a, i) => ({ a, i, ev: evs[i] }))
+      .filter(x => x.a.type === 'RAISE' || x.a.type === 'ALLIN')
+      .sort((x, y) => y.ev - x.ev)[0];
+    const respDiag = raiseDiag ? opponentResponse(investOf(raiseDiag.a), raiseDiag.a.type === 'ALLIN') : null;
+    const partsDiag = raiseDiag ? raiseEvParts(raiseDiag.a) : null;
+    const eqCont = respDiag ? respDiag.eqCont : eqContLegacy;
+    const foldP = respDiag ? respDiag.foldP : (1 - styleContFrac);
     conditional = { eqCall: Math.round(eqCall * 1000) / 1000, eqCont: Math.round(eqCont * 1000) / 1000,
       impliedBB: Math.round(implied * 100) / 100, bestLabel: acts[best].label, evs: evs.map(v => Math.round(v * 100) / 100),
       betCombos: betSet.length, contCombos: contSet.length,
       // V1.17 解耦诊断字段
-      foldP: Math.round((1 - (rc.postflopContinueFrac != null ? rc.postflopContinueFrac : rc.callContinueFrac)) * 1000) / 1000,
+      foldP: Math.round(foldP * 1000) / 1000,
       contTopFrac: Math.round((rc.contTopFrac || 0) * 1000) / 1000,
-      streetSteps: rc.streetSteps || 0, polarization: Math.round((rc.polarization || 0) * 100) / 100 };
+      streetSteps: rc.streetSteps || 0, polarization: Math.round((rc.polarization || 0) * 100) / 100,
+      // V1.22-②③ 价格诊断字段
+      styleContFrac: Math.round(styleContFrac * 1000) / 1000,
+      oppNeedEquity: respDiag ? Math.round(respDiag.needEquity * 1000) / 1000 : null,
+      oppToCall: respDiag ? Math.round(respDiag.oppToCall * 100) / 100 : null,
+      potIfCall: respDiag ? Math.round(respDiag.potIfCall * 100) / 100 : null,
+      priceContFrac: respDiag ? Math.round(respDiag.priceContFrac * 1000) / 1000 : null,
+      priceMargin: respDiag ? Math.round(respDiag.margin * 1000) / 1000 : null,
+      respComfortable: respDiag ? respDiag.comfortable : null,
+      respMarginal: respDiag ? respDiag.marginal : null,
+      respCombos: respDiag ? respDiag.respCombos : null,
+      // V1.22-⑤ 再加注分支诊断
+      respCallP: respDiag ? Math.round(respDiag.callP * 1000) / 1000 : null,
+      respRrP: respDiag ? Math.round(respDiag.rrP * 1000) / 1000 : null,
+      respRrCombos: respDiag ? respDiag.rrCombos : null,
+      eqVsReraise: respDiag ? Math.round(respDiag.eqRR * 1000) / 1000 : null,
+      rrMonsterThreshold: RR_MONSTER,
+      // V1.22-⑤ 三分支记账明细（供结果页与自测核对）
+      evParts: partsDiag ? {
+        pot: Math.round(pot * 100) / 100,
+        invest: Math.round(partsDiag.invest * 100) / 100,
+        potIfCall: Math.round(partsDiag.potIfCall * 100) / 100,
+        foldP: Math.round(partsDiag.foldP * 1000) / 1000,
+        callP: Math.round(partsDiag.callP * 1000) / 1000,
+        rrP: Math.round(partsDiag.rrP * 1000) / 1000,
+        foldPart: Math.round(partsDiag.foldPart * 100) / 100,
+        callPart: Math.round(partsDiag.callPart * 100) / 100,
+        rrPart: Math.round(partsDiag.rrPart * 100) / 100,
+        total: Math.round(partsDiag.ev * 100) / 100,
+        rrDetail: partsDiag.rrDetail ? {
+          rrTo: Math.round(partsDiag.rrDetail.rrTo * 100) / 100,
+          heroCall: Math.round(partsDiag.rrDetail.heroCall * 100) / 100,
+          potFinal: Math.round(partsDiag.rrDetail.potFinal * 100) / 100,
+          needHeroRR: Math.round(partsDiag.rrDetail.needHeroRR * 1000) / 1000,
+          heroFolds: partsDiag.rrDetail.heroFolds
+        } : null
+      } : null };
   }
   const out = { cards: hc.map(cardStr), bucket: b, equityVsVillainRange: Math.round(eqFocus * 1000) / 1000,
     strategy: acts.map((a, i) => ({ type: a.type, label: a.label, freq: sr[i] })) };

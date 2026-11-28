@@ -49,9 +49,12 @@ async function main() {
   const why = g.why.join(' ');
   const cond = g.why.find(x => x.includes('范围条件化')) || '';
   ok('展示范围条件化口径', /范围条件化/.test(why), cond.slice(0, 200));
-  ok('区分下注范围与跟注范围', /下注范围/.test(cond) && /价值范围/.test(cond), cond.slice(0, 200));
-  const eqs = (cond.match(/权益(?:降到)?\s*([\d.]+)%/g) || []);
-  ok('展示 call 与 raise 两个条件权益', eqs.length >= 2 && /权益降到/.test(cond), eqs.join(' '));
+  /* V1.22：被跟注范围的语义变了 —— 不再是「对手最强子集（价值范围）」，
+   * 而是「对手面对加注后真正会跟注的那部分」（已剔除价格弃牌与怪物牌再加注），
+   * 界面文案随之改写，断言改守「下注范围 vs 会跟注的范围」两个口径都在、且各自披露权益。 */
+  ok('区分下注范围与会跟注的范围', /下注范围/.test(cond) && /会跟注/.test(cond), cond.slice(0, 220));
+  const eqs = (cond.match(/权益\s*([\d.]+)%/g) || []);
+  ok('展示 call 与 raise 两个条件权益', eqs.length >= 2 && /会跟注/.test(cond), eqs.join(' '));
   const implied = g.why.find(x => x.includes('隐含赔率')) || '';
   ok('展示隐含赔率（非河牌）', /隐含赔率/.test(why) && /BB/.test(implied), implied.slice(0, 160));
 

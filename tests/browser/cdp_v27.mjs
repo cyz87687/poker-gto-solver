@@ -56,17 +56,27 @@ async function main() {
   const why = g.why.join(' ');
   const cond = g.why.find(x => x.includes('范围条件化')) || '';
   ok('TAG 剥削档展示范围条件化口径', /范围条件化/.test(cond), cond.slice(0, 200));
-  // TAG 被跟注范围应显著收窄（eqCont 降到 13.9%，低于 GTO 的 50%）
-  const eqCont = (cond.match(/权益降到\s*([\d.]+)%/) || [])[1];
-  ok('TAG 被跟注权益显著低于 GTO（价值子集收窄）', eqCont != null && Number(eqCont) < 30, 'eqCont=' + eqCont + '%');
+  /* V1.22：eqCont 语义已变 —— 它是「对手面对加注后真正会跟注的那部分范围」的权益，
+   * 该集合已剔除价格弃牌组合与怪物牌（会 4bet/5bet），因此不再必然低于对下注范围的权益。
+   * 改守：① 界面如实披露「会跟注的组合数 + 你的权益」；② 披露再加注分支。 */
+  const eqCont = (cond.match(/只有\s*([\d.]+)\s*组合会跟注，你的权益\s*([\d.]+)%/) || [])[2];
+  ok('TAG 展示被跟注范围口径（会跟注的组合数 + 权益）', eqCont != null && Number(eqCont) > 0, 'eqCont=' + eqCont + '%');
+  const rrLine = g.why.find(x => x.includes('对手响应三分支')) || '';
+  ok('TAG 展示对手再加注分支（怪物牌会 4bet/5bet）', /再加注/.test(rrLine) && /4bet/.test(rrLine), rrLine.slice(0, 240));
 
   // 手牌级条件 EV（行动卡 EV 是范围平均，手牌级才反映你这手牌）：TAG 加注应为负
   const handEv = g.why.find(x => x.includes('手牌级条件 EV')) || '';
   ok('TAG 档展示手牌级条件 EV 对比', /手牌级条件 EV/.test(why) && /加注最高/.test(handEv), handEv.slice(0, 160));
   const raiseEvM = handEv.match(/加注最高\s*([+-]?[\d.]+)\s*BB/);
+  const callEvM = handEv.match(/跟注\s*([+-]?[\d.]+)\s*BB/);
   const tagRaiseEv = raiseEvM ? Number(raiseEvM[1]) : null;
-  ok('TAG 档手牌级加注 EV 为负', tagRaiseEv != null && tagRaiseEv < 0, 'raiseEv=' + tagRaiseEv);
-  ok('TAG 档判定造池不划算', /负 EV，造池不划算/.test(handEv), handEv.slice(0, 160));
+  const tagCallEv = callEvM ? Number(callEvM[1]) : null;
+  /* V1.22：加注 EV 改为三分支记账（弃牌分支净收益 = 底池），绝对值不再是负数，
+   * 「造池划不划算」的真正依据是**加注 EV 是否高于跟注 EV**。断言随之改口径。 */
+  ok('TAG 档手牌级加注 EV 低于跟注 EV（造池不划算）',
+    tagRaiseEv != null && tagCallEv != null && tagRaiseEv < tagCallEv,
+    `raiseEv=${tagRaiseEv} callEv=${tagCallEv}`);
+  ok('TAG 档判定造池不划算', /造池不划算/.test(handEv), handEv.slice(0, 160));
   // 主推应为跟注（卡上带「推荐」且 EV 正）
   const rec = g.acs.find(t => /推荐/.test(t)) || '';
   ok('TAG 档主推为跟注（非加注）', /跟注/.test(rec) && !/加注至[^·]*推荐/.test(rec), rec.slice(0, 120));

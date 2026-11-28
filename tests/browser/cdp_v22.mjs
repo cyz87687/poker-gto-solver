@@ -49,7 +49,9 @@ Preflop:  BTN raise 3.5, BB raise 14.0, BTN raise 40.0, BB raise 132.0`;
   ok('推荐文案不再指向全下（弃牌或跟注）', /推荐「(弃牌|跟注)/.test(snap.why.join(' ')), snap.why[0]);
   ok('权益未虚高到宽范围水平（<55%）', /权益约 (1\d|2\d|3\d|4\d|5[0-4])\./.test(snap.why.join(' ')), snap.why.find(l=>/手牌/.test(l))||'');
   ok('解释中披露范围收窄口径（V1.15 绝对宽度口径）', /范围收窄至全范围/.test(snap.why.join(' ')), snap.why.find(l=>/范围口径/.test(l))||'');
-  ok('无 100% 全下文案', !/100%/.test((snap.why[0]||'')+'全下'));
+  /* V1.22：原写法把 why[0] 整句与「全下」拼接后查 100%，会把「推荐『弃牌』（频率 100%）」一并误伤。
+   * 改为只判定「全下」与「100%」在同一句中相邻出现的情形。 */
+  ok('无 100% 全下文案', !/全下[^。]{0,24}100%|100%[^。]{0,24}全下/.test(snap.why.join(' ')), snap.why[0]);
   ok('无 JS 异常', await ev("(window.__errors||[]).length === 0"));
 
   // 既有契约：手机无溢出

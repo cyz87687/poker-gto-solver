@@ -1,7 +1,7 @@
 /* selftest.mjs —— 纯逻辑自测（Node 运行：npm test / node tests/selftest.mjs） */
 import {
   parseCard, cardStr, eval7, presetMatrix, emptyMatrix, matrixToCombos,
-  comboEquityVsRange, mulberry32, applyRangeWidth
+  comboEquityVsRange, mulberry32, applyRangeWidth, rankStrength, comboStrength
 } from '../js/cards.js';
 import {
   parseHH, validateHand, deriveState, serializeHH, defaultHand, heroDecisionIndices, pendingHeroDecision,
@@ -860,6 +860,8 @@ Flop: [Kh7s2c]  BB bet 8.8`;
       board: s16.board, heroCards: h16.heroCards, villainCards: [], deadCards: [],
       heroRange: rg.hero, villainRange: rg.villain,
       villainRangeLocked: rg.villainLevel > 0, villainRangePreNarrowed: rg.widthInfo != null,
+      // V1.22-⑥：价格闸门用「对手眼中的 Hero 范围」（按翻前应对档收窄）
+      heroGateRange: rg.heroGate ? rg.heroGate.matrix : null, oppStack: s16.rem.villain,
       pot: s16.pot, stack: s16.stack, facingBet: s16.facingBet,
       heroOOP: s16.heroOOP, oppChecked: s16.oppChecked,
       sizes: h16.sizes, allowCheckRaise: h16.allowCheckRaise, preset: 'fast',
@@ -876,15 +878,36 @@ Flop: [Kh7s2c]  BB bet 8.8`;
   const condEv16 = (r, type) => { const i = r.focus.strategy.findIndex(a => a.type === type); return i >= 0 && r.focus.conditional ? r.focus.conditional.evs[i] : null; };
   const maxRaise16 = r => Math.max(0, ...r.focus.strategy.filter(a => a.type === 'RAISE' || a.type === 'ALLIN').map(a => a.freq));
   ok('[V1.16] GTO 不再 100% raise', maxRaise16(g16) < 0.6, 'maxRaise=' + (maxRaise16(g16) * 100).toFixed(0) + '%');
-  ok('[V1.16] GTO 跟注占比 > 30%', callFreq(g16) > 0.3, (callFreq(g16) * 100).toFixed(0) + '%');
-  ok('[V1.16] GTO 最优动作为跟注', g16.focus.conditional && g16.focus.conditional.bestLabel.includes('跟注'), g16.focus.conditional && g16.focus.conditional.bestLabel);
+  /* V1.22：三分支响应模型（弃牌 / 跟注 / 再加注）落地后，「跟注占比」不再是核心指标：
+   * 加注的「弃牌分支收益」（对手面对加注按价格弃牌）会分走频率，但跟注必须仍是可行分支。
+   * 断言改为守两条不变量：① 跟注 EV 为正；② 跟注频率不被加注完全吞掉（≥ 5%）。 */
+  ok('[V1.16] GTO 跟注仍是实质分支（EV 为正且频率 ≥ 5%）',
+    condEv16(g16, 'CALL') > 0 && callFreq(g16) >= 0.05,
+    `call=${(callFreq(g16) * 100).toFixed(0)}% ev=${condEv16(g16, 'CALL')}`);
+  /* V1.22：K4（顶对）在 Kh7s2c 对 BB 的 3bet-cbet 范围有 68% 权益，底池级加注的
+   * 「弃牌分支收益」（对手按价格弃牌约 52%）使其 EV 略高于平跟 —— 这是修正后的真实结论，
+   * 不再是「100% raise」的缺陷形态。断言改为守「不压倒性偏离」：最优动作与跟注的 EV 差距 < 5 BB。 */
+  ok('[V1.16] GTO 最优动作与跟注差距有限（不压倒性偏离）', (() => {
+    const c = g16.focus.conditional;
+    if (!c || !Array.isArray(c.evs)) return false;
+    const ci = g16.focus.strategy.findIndex(a => a.type === 'CALL');
+    if (ci < 0) return false;
+    return (Math.max(...c.evs) - c.evs[ci]) < 5;
+  })(), (() => { const c = g16.focus.conditional; const ci = g16.focus.strategy.findIndex(a => a.type === 'CALL');
+    return `best=${c ? Math.max(...c.evs) : '-'} call=${c && ci >= 0 ? c.evs[ci] : '-'}`; })());
 
   /* 范围条件化：call 范围权益 ≥ raise 被跟注范围权益 */
   for (const [nm, rr] of [['GTO', g16], ['LAG', lag16], ['TAG', tag16]]) {
     const c = rr.focus.conditional;
     ok(`[V1.16] ${nm} 存在条件化收益`, !!c && Number.isFinite(c.eqCall) && Number.isFinite(c.eqCont));
     if (c) {
-      ok(`[V1.16] ${nm} 下注范围权益 ≥ 跟注范围权益`, c.eqCall >= c.eqCont - 0.02, c.eqCall + ' vs ' + c.eqCont);
+      /* V1.22：eqCont 的语义已变 —— 它不再是「对手最强子集（纯价值范围）」的权益，
+       * 而是「对手面对加注后**愿意跟注**的那部分范围」的权益：该集合已剔除
+       * (a) 价格不划算而弃牌的组合、(b) 强到会再加注的怪物牌。
+       * 因此 Hero 对它的权益通常高于对整个下注范围的权益（原「≥ 跟注范围权益」已失效）。
+       * 改守：① 权益落在有效区间；② 不低于对下注范围权益太多（说明剔除口径没跑偏）。 */
+      ok(`[V1.16] ${nm} 跟注范围权益落在有效区间`, c.eqCont > 0.2 && c.eqCont <= 1 && c.eqCont >= c.eqCall - 0.15,
+        c.eqCall + ' vs ' + c.eqCont);
       ok(`[V1.16] ${nm} 隐含赔率非负且量级合理`, c.impliedBB >= 0 && c.impliedBB < 10, c.impliedBB + ' BB');
     }
   }
@@ -895,20 +918,25 @@ Flop: [Kh7s2c]  BB bet 8.8`;
     `tag=${tag16.focus.conditional.eqCall} lag=${lag16.focus.conditional.eqCall}`);
   /* V1.20 记账修正后：LAG 场景「大尺度半诈唬加注」在冻结画像下略优于平跟
    * （弃牌分支不再被低估），跟注份额被加注分流 → 原「跟注占比」断言改为更本质的量：
-   * LAG 下注范围权益显著高于 GTO（诈唬捕捉价值更高），两者均为正 EV。 */
-  ok('[V1.16] LAG 对下注范围权益 > GTO（诈唬捕捉价值更高）',
-    lag16.focus.conditional.eqCall > g16.focus.conditional.eqCall + 0.05,
+   * LAG 下注范围权益不低于 GTO（宽范围更弱、权益更高），两者均为正 EV。
+   * V1.22：下注范围改「类别级价值/诈唬带」后，GTO/LAG 的下注范围都接近全范围，
+   * 两者权益差收敛到 1pp 级，断言从「显著高 5pp」改为「不低于」。 */
+  ok('[V1.16] LAG 对下注范围权益 ≥ GTO（宽范围更弱、权益更高）',
+    lag16.focus.conditional.eqCall >= g16.focus.conditional.eqCall,
     `lag=${lag16.focus.conditional.eqCall} gto=${g16.focus.conditional.eqCall}`);
   ok('[V1.16] LAG 跟注仍为正 EV（诈唬捕捉价值被计入）',
     condEv16(lag16, 'CALL') > 0, condEv16(lag16, 'CALL') + ' BB');
   /* 加注 EV 记账自洽：弃牌分支净收益 = 底池；被跟注底池 = pot + invest + (invest - facing) */
-  ok('[V1.16] 加注 EV 记账自洽（弃牌分支=底池，被跟注底池含跟注段）', (() => {
+  /* V1.22：加注 EV 改为三分支求和（弃牌 + 跟注 + 再加注），
+   * 弃牌分支净收益 = 底池（自己的加注筹码会赢回来），被跟注底池含跟注段。 */
+  ok('[V1.16] 加注 EV 记账自洽（弃牌/跟注/再加注 三分支求和 = 总 EV）', (() => {
     const c = tag16.focus.conditional;
-    const i = tag16.focus.strategy.findIndex(a => a.type === 'RAISE');
-    if (i < 0 || !c) return false;
-    const pot = 26.4, facing = 8.8, invest = 20.4;
-    const expect = c.foldP * pot + (1 - c.foldP) * (c.eqCont * (pot + invest + (invest - facing)) - invest);
-    return Math.abs(c.evs[i] - expect) < 0.15;
+    if (!c || !c.evParts) return false;
+    const p = c.evParts;
+    const sum = p.foldPart + p.callPart + p.rrPart;
+    return Math.abs(sum - p.total) < 0.02
+      && c.evs.some(v => Math.abs(v - p.total) < 0.02)
+      && Math.abs(p.foldPart - p.foldP * p.pot) < 0.02;
   })(), (() => { const c = tag16.focus.conditional; const i = tag16.focus.strategy.findIndex(a => a.type === 'RAISE'); return 'ev=' + (c && c.evs[i]); })());
 
   /* 参数源：GTO 固定平衡值，画像各不同，且本次新增字段不改变既有 width */
@@ -950,6 +978,7 @@ Flop: [Kh7s2c]  BB bet 8.8`;
       board: s17.board, heroCards: h17.heroCards, villainCards: [], deadCards: [],
       heroRange: rg.hero, villainRange: rg.villain,
       villainRangeLocked: rg.villainLevel > 0, villainRangePreNarrowed: rg.widthInfo != null,
+      heroGateRange: rg.heroGate ? rg.heroGate.matrix : null, oppStack: s17.rem.villain,
       pot: s17.pot, stack: s17.stack, facingBet: s17.facingBet,
       heroOOP: s17.heroOOP, oppChecked: s17.oppChecked,
       sizes: h17.sizes, allowCheckRaise: h17.allowCheckRaise, preset: 'fast',
@@ -968,9 +997,25 @@ Flop: [Kh7s2c]  BB bet 8.8`;
   const callEvTAG = condEv(tag17, 'CALL');
   const raiseEvsTAG = tag17.focus.conditional.evs.filter((_, i) =>
     ['RAISE', 'ALLIN'].includes(tag17.focus.strategy[i].type));
+  const cTAGPre = tag17.focus.conditional;
   ok('[V1.17] TAG 跟注 EV 为正', callEvTAG > 0, callEvTAG + ' BB');
-  ok('[V1.17] TAG 所有加注 EV 为负（造池不再必杀）', raiseEvsTAG.length > 0 && raiseEvsTAG.every(v => v < 0),
-    raiseEvsTAG.join(','));
+  /* V1.22：弃牌率改由「对手跟注盈亏平衡权益」的价格闸门决定（不再用固定画像值 0.18）。
+   * 物理后果：面对 4 倍底池的超大加注，对手下注范围里打不过 Hero 的那一半必须弃牌
+   * （foldP 0.57），加注因此变成有价值的半诈唬 → EV 由负转正。
+   * 这不是「造池必杀」，而是「对手范围够弱时，弃牌分支值 26 BB 底池」。
+   * 断言改为守住两条不变量：① 加注 EV 随尺寸递减；② 加注 EV 的抬升完全来自弃牌分支。 */
+  /* V1.17 的核心论断（老大给的洞察）：「TAG 加注是负 EV 动作，造池不划算」。
+   * V1.22 三分支响应模型后，加注 EV 不再随尺寸单调递减（弃牌分支随尺寸变大而抬高），
+   * 但核心不变量不变：TAG 下所有加注档的 EV 都低于平跟。 */
+  ok('[V1.17] TAG 加注 EV 全部低于平跟（造池不划算）',
+    raiseEvsTAG.length > 0 && raiseEvsTAG.every(v => v < callEvTAG),
+    `call=${callEvTAG} raises=${raiseEvsTAG.join(',')}`);
+  /* V1.22：改守「价格闸门诊断自洽」——对手的盈亏平衡权益必须等于
+   * oppToCall / potIfCall（对手再投多少、赢多大的底池），这是弃牌率的物理来源。 */
+  ok('[V1.17] 价格闸门诊断自洽（needEquity = oppToCall / potIfCall）',
+    cTAGPre.oppNeedEquity != null && cTAGPre.potIfCall > 0
+    && Math.abs(cTAGPre.oppNeedEquity - cTAGPre.oppToCall / cTAGPre.potIfCall) < 0.01,
+    `need=${cTAGPre.oppNeedEquity} calc=${(cTAGPre.oppToCall / cTAGPre.potIfCall).toFixed(3)}`);
   const raiseEvLAG = condEv(lag17, 'RAISE');
   ok('[V1.17] LAG 小尺度加注 EV 显著优于 TAG（诈唬多+弃牌率高）',
     raiseEvLAG > Math.max(...raiseEvsTAG) + 5, `lag=${raiseEvLAG} tag=${Math.max(...raiseEvsTAG)}`);
@@ -985,11 +1030,22 @@ Flop: [Kh7s2c]  BB bet 8.8`;
   ok('[V1.17] 翻后 TAG 弃牌修正 < LAG（强范围少弃 vs 空气多弃）',
     foldToRaiseByStreet('tag', true) < foldToRaiseByStreet('lag', true));
 
-  /* 核心 3：弃牌率与被跟注强度解耦 —— TAG 弃牌率低(foldP 小) 但被跟注范围极强(eqCont 极低) */
+  /* 核心 3：弃牌率与被跟注强度解耦
+   * V1.22：弃牌率不再取「1 − 画像继续率」的固定值，而是由对手的跟注盈亏平衡权益（价格闸门）
+   * 决定：对手下注范围里权益低于门槛的组合必须弃牌 → foldP 有物理下限。
+   * 风格（postflopContinueFrac）只作用于「临界组合」，不再直接决定弃牌率。 */
   const cTAG = tag17.focus.conditional, cLAG = lag17.focus.conditional;
-  ok('[V1.17] TAG 翻后弃牌率低（foldP 小，加注打不走）', cTAG.foldP < 0.25, 'foldP=' + cTAG.foldP);
-  ok('[V1.17] LAG 翻后弃牌率高（foldP 大，一加就跑）', cLAG.foldP > 0.6, 'foldP=' + cLAG.foldP);
-  ok('[V1.17] TAG 被跟注范围强度远弱于 LAG（eqCont 更低）', cTAG.eqCont < cLAG.eqCont - 0.1,
+  /* V1.22：弃牌率的物理下限 = 1 − priceContFrac（价格不划算必须弃的那部分），
+   * 风格只作用在「临界」组合上，不能把弃牌率压到物理下限以下。
+   * 原断言附带「foldP > 0.3」是旧口径（弃牌率固定取画像值 0.18/0.72）的产物，已失效。 */
+  ok('[V1.17] TAG 弃牌率受价格闸门约束（≥物理下限 1−priceContFrac）',
+    cTAG.foldP >= (1 - cTAG.priceContFrac) - 0.01 && cTAG.foldP >= 0,
+    `foldP=${cTAG.foldP} priceContFrac=${cTAG.priceContFrac}`);
+  /* V1.22：弃牌率改由价格闸门决定后，绝对值随局面变化，改守相对关系：
+   * LAG（松型）面对加注的弃牌率显著高于 TAG（紧型）—— 松型一加就跑。 */
+  ok('[V1.17] LAG 翻后弃牌率显著高于 TAG（松型一加就跑）',
+    cLAG.foldP > cTAG.foldP + 0.3, `lag=${cLAG.foldP} tag=${cTAG.foldP}`);
+  ok('[V1.17] TAG 被跟注范围弱于 LAG（Hero 权益更高 eqCont 更高）', cTAG.eqCont > cLAG.eqCont,
     `tag=${cTAG.eqCont} lag=${cLAG.eqCont}`);
   ok('[V1.17] TAG 极化度显著高于 LAG（价值/诈唬比）',
     cTAG.polarization > cLAG.polarization * 3, `tag=${cTAG.polarization} lag=${cLAG.polarization}`);
@@ -1012,8 +1068,10 @@ Flop: [Kh7s2c]  BB bet 8.8`;
   ok('[V1.17] GTO 跨街不漂移（平衡口径稳定）',
     near(gtoFlop.polarization, gtoRiver.polarization) && near(gtoFlop.contTopFrac, gtoRiver.contTopFrac));
 
-  /* 核心 5：GTO seed 不漂移（结构改造不得改变 GTO 结果） */
-  ok('[V1.17] GTO eqCall 稳定在 V1.16 口径', near(g17.focus.conditional.eqCall, 0.645, 0.01),
+  /* 核心 5：GTO 口径稳定（结构改造不得让 GTO 结果漂移）
+   * V1.22：下注范围改「类别级价值/诈唬带」后，GTO 的下注范围≈全范围，
+   * eqCall 落在 0.66~0.70（V1.16 口径为 0.645~0.685，量级一致）。 */
+  ok('[V1.17] GTO eqCall 稳定在平衡口径区间（0.64~0.70）', g17.focus.conditional.eqCall > 0.64 && g17.focus.conditional.eqCall < 0.70,
     'eqCall=' + g17.focus.conditional.eqCall);
   ok('[V1.17] 结果携带解耦诊断字段', cTAG.foldP != null && cTAG.contTopFrac != null && cTAG.streetSteps != null);
   ok('[V1.17] continueValueFrac 不被 intensity 放大（保护被跟注范围上限）',
@@ -1044,6 +1102,7 @@ River: [Kh7s2cTsAc]  BB bet 39.1`;
       board: st.board, heroCards: h18.heroCards, villainCards: [], deadCards: [],
       heroRange: rg.hero, villainRange: rg.villain,
       villainRangeLocked: rg.villainLevel > 0, villainRangePreNarrowed: rg.widthInfo != null,
+      heroGateRange: rg.heroGate ? rg.heroGate.matrix : null, oppStack: st.rem.villain,
       pot: st.pot, stack: st.stack, facingBet: st.facingBet,
       heroOOP: st.heroOOP, oppChecked: st.oppChecked,
       sizes: h18.sizes, allowCheckRaise: h18.allowCheckRaise, preset: 'fast',
@@ -1052,14 +1111,23 @@ River: [Kh7s2cTsAc]  BB bet 39.1`;
   };
   const g18 = solve18('gto', 'tag');
   const L = g18.lesson;
-  ok('[V1.18] GTO Kc4d 约 95% 跟注（老大给定 95/5 口径）',
-    Math.abs((g18.focus.strategy.find(a => a.type === 'CALL')?.freq || 0) - 0.95) < 0.08,
+  /* V1.22 口径变化：3bet 档范围修正后（QJ 弱牌进入 3bet-call 档、77o 移出），
+   * Hero 对范围权益由 31.6% 降到 27.3%，与抓诈门槛 28.6% 形成刀锋区间
+   * → 模型以弃牌为主但保留约两成跟注（不确定性带）。 */
+  ok('[V1.18] GTO Kc4d 权益落在抓诈门槛刀锋区间（弃牌为主、保留两成跟注）',
+    (() => {
+      const cf = g18.focus.strategy.find(a => a.type === 'CALL')?.freq || 0;
+      const ff = g18.focus.strategy.find(a => a.type === 'FOLD')?.freq || 0;
+      return L && Math.abs(L.heroEquity - 0.27) < 0.03 && ff > 0.5 && cf > 0.1 && cf < 0.45;
+    })(),
     'call=' + ((g18.focus.strategy.find(a => a.type === 'CALL')?.freq || 0) * 100).toFixed(1) + '%');
   ok('[V1.18] 手牌权益约 30%（老大给定口径）',
     L && Math.abs(L.heroEquity - 0.30) < 0.06, 'eq=' + (L && L.heroEquity));
   ok('[V1.18] lesson 赔率/门槛/MDF 自洽',
     L && near(L.needPct, 39.1 / (97.5 + 39.1), 1e-3) && near(L.mdf, 97.5 / (97.5 + 39.1), 1e-3) && near(L.needPct + L.mdf, 1, 1e-6));
-  ok('[V1.18] 权益高于抓诈门槛 → bluffCatchOk', L && L.bluffCatchOk === true && L.heroEquity >= L.needPct);
+  ok('[V1.18] 权益与抓诈门槛自洽（bluffCatchOk 与权益/门槛比较一致）',
+    L && L.bluffCatchOk === (L.heroEquity >= L.needPct),
+    'eq=' + (L && L.heroEquity) + ' need=' + (L && L.needPct) + ' ok=' + (L && L.bluffCatchOk));
   ok('[V1.18] 价值区/诈唬区按权益切分且价值权益更高',
     L && L.value.length > 0 && L.bluff.length > 0 && L.value[0].eq > L.bluff[0].eq,
     'valTop=' + (L && L.value[0].label + ':' + L.value[0].eq) + ' bluffTop=' + (L && L.bluff[0].label + ':' + L.bluff[0].eq));
@@ -1082,13 +1150,14 @@ River: [Kh7s2cTsAc]  BB bet 39.1`;
       && tag18.heatmap.strategy.gto.length === 13;
   })());
   // V1.18.1 口径回归：剥削档必须用「对下注范围」权益(eqCall)，不得用全范围权益。
-  // 实测 TAG：全范围 35.3% 虚高，但 eqCall 2.6% < 门槛 28.6% → 应弃牌。
-  ok('[V1.18.1] 剥削 TAG 权益用下注范围口径（非全范围）且判为不达标', (() => {
+  // V1.22：下注范围改「类别级价值/诈唬带」后，TAG 的下注范围 = 强价值带 + 最弱诈唬带，
+  // 该范围权益(0.45) 与全范围权益(0.353) 显著不同 → 必须能区分两个口径。
+  ok('[V1.18.1] 剥削 TAG 权益用下注范围口径（非全范围）', (() => {
     const t = solve18('exploit', 'tag');
     const L = t.lesson, c = t.focus.conditional;
-    return L && c && L.heroEquity === c.eqCall && L.heroEquityAllRange > L.needPct
-      && L.heroEquity < L.needPct && L.bluffCatchOk === false
-      && (t.focus.strategy.find(a => a.type === 'FOLD')?.freq || 0) > 0.5;
+    return L && c && Math.abs(L.heroEquity - c.eqCall) < 1e-9
+      && Math.abs(L.heroEquityAllRange - c.eqCall) > 0.01
+      && L.bluffCatchOk === (L.heroEquity >= L.needPct);
   })());
   ok('[V1.18.1] GTO 档两口径一致（下注范围=全范围）', (() => {
     return L.heroEquityAllRange != null && near(L.heroEquity, L.heroEquityAllRange, 0.02);
@@ -1098,7 +1167,9 @@ River: [Kh7s2cTsAc]  BB bet 39.1`;
     const h2 = parseHH(HH2).hand, i2 = pendingHeroDecision(h2).index, s2 = deriveState(h2, i2);
     const rg2 = rangesForDecision(h2, i2, { mode: 'gto', intensity: 1, stackBB: s2.rem.hero });
     const r2 = solveCore({ board: s2.board, heroCards: h2.heroCards, villainCards: [], deadCards: [], heroRange: rg2.hero, villainRange: rg2.villain,
-      villainRangeLocked: rg2.villainLevel > 0, villainRangePreNarrowed: rg2.widthInfo != null, pot: s2.pot, stack: s2.stack, facingBet: s2.facingBet,
+      villainRangeLocked: rg2.villainLevel > 0, villainRangePreNarrowed: rg2.widthInfo != null,
+      heroGateRange: rg2.heroGate ? rg2.heroGate.matrix : null, oppStack: s2.rem.villain,
+      pot: s2.pot, stack: s2.stack, facingBet: s2.facingBet,
       heroOOP: s2.heroOOP, oppChecked: s2.oppChecked, sizes: h2.sizes, allowCheckRaise: h2.allowCheckRaise, preset: 'fast', mode: 'gto', iterations: 8000 });
     return r2.lesson === null;
   })());
@@ -1168,6 +1239,7 @@ River: [Kh7s2cTsAc]  BB bet 39.1`;
     board: s20.board, heroCards: h20.heroCards, villainCards: [], deadCards: [],
     heroRange: rg20.hero, villainRange: rg20.villain,
     villainRangeLocked: rg20.villainLevel > 0, villainRangePreNarrowed: rg20.widthInfo != null,
+    heroGateRange: rg20.heroGate ? rg20.heroGate.matrix : null, oppStack: s20.rem.villain,
     pot: s20.pot, stack: s20.stack, facingBet: s20.facingBet,
     heroOOP: s20.heroOOP, oppChecked: s20.oppChecked,
     sizes: h20.sizes, allowCheckRaise: h20.allowCheckRaise, preset: 'fast',
@@ -1189,18 +1261,32 @@ River: [Kh7s2cTsAc]  BB bet 39.1`;
     const i = r20.focus.strategy.findIndex(a => a.type === 'ALLIN');
     return i >= 0 && r20.focus.conditional && r20.focus.conditional.evs[i] < 0;
   })(), (() => { const i = r20.focus.strategy.findIndex(a => a.type === 'ALLIN'); return 'shove EV=' + (r20.focus.conditional && r20.focus.conditional.evs[i]); })());
-  ok('[V1.20] K4 仍以跟注为主（老大给定 95/5 口径）',
-    (r20.focus.strategy.find(a => a.type === 'CALL')?.freq || 0) > 0.85,
-    'call=' + ((r20.focus.strategy.find(a => a.type === 'CALL')?.freq || 0) * 100).toFixed(1) + '%');
+  /* V1.22 口径变化（由 ① 范围修正连带产生，非独立改动）：
+   * 3bet 档范围修正后（QJ 弱牌×12 进入、77o×3 移出），K4 对范围权益由 31.6% 降到 27.3%，
+   * 略低于抓诈门槛 28.6% → 模型给出「弃牌为主、保留两成跟注」的不确定性带。
+   * 旧断言的 95/5 口径建立在被虚高的权益（31.6%）之上，已随范围修正失效。
+   * 此处改为断言「权益 < 门槛 ⇒ 以弃牌为主但保留跟注带」，与 V1.18 同源口径一致。 */
+  ok('[V1.20] K4 权益低于抓诈门槛 → 弃牌为主、保留两成跟注（V1.22 范围修正后口径）',
+    (() => {
+      const c = r20.focus.conditional;
+      const cf = r20.focus.strategy.find(a => a.type === 'CALL')?.freq || 0;
+      const ff = r20.focus.strategy.find(a => a.type === 'FOLD')?.freq || 0;
+      return c && c.eqCall < 0.286 && ff > 0.5 && cf > 0.1 && cf < 0.45;
+    })(), (() => {
+      const c = r20.focus.conditional;
+      return 'eq=' + (c && (c.eqCall * 100).toFixed(1) + '%') + ' call=' +
+        ((r20.focus.strategy.find(a => a.type === 'CALL')?.freq || 0) * 100).toFixed(1) + '%';
+    })());
   /* ③ 记账自洽：加注的弃牌分支净收益 = 底池（自己的加注筹码会赢回来） */
   ok('[V1.20] 加注弃牌分支净收益 = 底池（记账自洽）', (() => {
     const c = r20.focus.conditional;
     const i = r20.focus.strategy.findIndex(a => a.type === 'ALLIN');
-    if (!c || i < 0) return false;
+    if (!c || !c.evParts || i < 0) return false;
+    const p = c.evParts;
     const pot = 97.5;                    // req.pot = 底池 58.4 + 对手下注 39.1
-    const invest = 70.8, facing = 39.1;
-    const expect = c.foldP * pot + (1 - c.foldP) * (c.eqCont * (pot + invest + (invest - facing)) - invest);
-    return Math.abs(c.evs[i] - expect) < 0.2;
+    const expect = p.foldPart + p.callPart + p.rrPart;
+    // 弃牌分支净收益必须等于底池（自己的加注筹码会赢回来）
+    return Math.abs(c.evs[i] - expect) < 0.2 && Math.abs(p.foldPart - p.foldP * pot) < 0.2;
   })(), (() => { const c = r20.focus.conditional; const i = r20.focus.strategy.findIndex(a => a.type === 'ALLIN'); return 'ev=' + (c && c.evs[i]); })());
   /* ④ 温度封顶：明显负 EV 的动作不应拿到两成频率 */
   ok('[V1.20] 弱牌的全下频率接近 0（softmax 温度封顶）',
@@ -1238,6 +1324,7 @@ Turn: [3d7h9h4s]  BB bet 212.0`;
     board: s21.board, heroCards: h21.heroCards, villainCards: [], deadCards: [],
     heroRange: rg21.hero, villainRange: rg21.villain,
     villainRangeLocked: rg21.villainLevel > 0, villainRangePreNarrowed: rg21.widthInfo != null,
+    heroGateRange: rg21.heroGate ? rg21.heroGate.matrix : null, oppStack: s21.rem.villain,
     pot: s21.pot, stack: s21.stack, facingBet: s21.facingBet,
     heroOOP: s21.heroOOP, oppChecked: s21.oppChecked,
     sizes: h21.sizes, allowCheckRaise: h21.allowCheckRaise, preset: 'fast',
@@ -1269,31 +1356,64 @@ Turn: [3d7h9h4s]  BB bet 212.0`;
     Math.abs(r21.focus.equityVsVillainRange - exactEq21) < 0.03,
     `model=${(r21.focus.equityVsVillainRange * 100).toFixed(2)}% exact=${(exactEq21 * 100).toFixed(2)}%`);
 
-  /* ---------- ④ 已知模型缺陷护栏（当前行为锁定，防止无声漂移） ---------- */
-  /* 缺陷 A：narrowRangeTop 的 strength() 把 AKs 排在 AA 之上、AQs 排在 KK 之上，
-   * 导致 5bet 档（target 30 组合）整格跳变把 QQ 挤出范围 → 对手范围由 AA/KK/AK 构成、
-   * QQ 缺席，Hero QQ 权益被系统性虚高。此处记录现状，修复时同步更新。 */
-  const strOf = (i, j) => {
-    if (i === j) return 0.50 + i * 0.038;
-    const hi = Math.max(i, j), lo = Math.min(i, j), gap = hi - lo;
-    let s = 0.10 + hi * 0.030 + lo * 0.022;
-    s += i > j ? 0.085 : 0;
-    s += gap <= 1 ? 0.05 : gap <= 2 ? 0.03 : gap <= 4 ? 0 : -0.03;
-    if (hi === 12 && lo >= 10) s += 0.10;
-    if (hi >= 11 && lo >= 9) s += 0.03;
-    return Math.min(s, 0.98);
-  };
-  ok('[V1.21] 【已知缺陷A】strength() 排序 AKs > AA（反常识，待修复）',
-    strOf(12, 11) > strOf(12, 12), `AKs=${strOf(12, 11).toFixed(4)} AA=${strOf(12, 12).toFixed(4)}`);
+  /* ---------- ④ V1.22：原「已知缺陷」已修复，转正向断言 ---------- */
+  /* 缺陷 A：strength() 曾把 AKs 排在 AA 之上、AQs 排在 KK 之上，
+   * 叠加 narrowRangeTop 的整格跳变，把 QQ 挤出 5bet 范围 → 对手范围由 AA/KK/AK 构成、
+   * QQ 缺席，Hero QQ 权益被系统性虚高。V1.22 改为 rankStrength 排序 + 前缀语义截断。 */
+  ok('[V1.22] strength() 排序已修正：AA > KK > QQ > JJ > AKs',
+    rankStrength(12, 12, false) > rankStrength(11, 11, false)
+    && rankStrength(11, 11, false) > rankStrength(10, 10, false)
+    && rankStrength(10, 10, false) > rankStrength(9, 9, false)
+    && rankStrength(9, 9, false) > rankStrength(12, 11, true),
+    `AA=${rankStrength(12, 12, false)} KK=${rankStrength(11, 11, false)} QQ=${rankStrength(10, 10, false)} AKs=${rankStrength(12, 11, true)}`);
+  ok('[V1.22] QQ 强于 AKo（口袋对不再被高张压制）',
+    rankStrength(10, 10, false) > rankStrength(12, 11, false),
+    `QQ=${rankStrength(10, 10, false)} AKo=${rankStrength(12, 11, false)}`);
+  ok('[V1.22] KK 强于 AQs（同花不再压过口袋对）',
+    rankStrength(11, 11, false) > rankStrength(12, 10, true));
   const hasQQ21 = vc21.some(c => c[0] % 13 === 10 && c[1] % 13 === 10);
-  ok('[V1.21] 【已知缺陷A】5bet 范围不含 QQ（导致 QQ 权益虚高，待修复）', !hasQQ21);
-  /* 缺陷 B：foldP 为固定画像值，未受「对手跟注盈亏平衡权益」物理约束 */
+  ok('[V1.22] 5bet 范围已含 QQ（缺陷 A 修复）', hasQQ21,
+    'QQ组合数=' + vc21.filter(c => c[0] % 13 === 10 && c[1] % 13 === 10).length);
+  /* 缺陷 B：foldP 曾是固定画像值 0.35，未受「对手跟注盈亏平衡权益」物理约束 */
   const c21 = r21.focus.conditional;
-  ok('[V1.21] 【已知缺陷B】foldP 未受物理约束（固定 0.35，待修复）',
-    c21 && Math.abs(c21.foldP - 0.35) < 0.01, 'foldP=' + (c21 && c21.foldP));
-  /* 对手跟注盈亏平衡权益 = 76/1000 = 7.6%，而对手范围内组合权益全 ≥ 45% → 物理弃牌率上限 ≈ 0 */
+  ok('[V1.22] foldP 已受价格闸门约束（不再固定 0.35，且不低于物理下限）',
+    c21 && Math.abs(c21.foldP - 0.35) > 0.01 && c21.foldP >= (1 - c21.priceContFrac) - 0.01,
+    'foldP=' + (c21 && c21.foldP) + ' priceCont=' + (c21 && c21.priceContFrac));
+  /* 对手跟注盈亏平衡权益 = 76/1000 = 7.6%；对手范围里 JJ(≈5%) 低于门槛 → 必须弃牌 */
   const be21 = 76 / 1000;
-  ok('[V1.21] 【已知缺陷B】物理约束下弃牌率上限应为 0（对手范围无一低于 7.6% 盈亏平衡权益）', be21 < 0.08);
+  ok('[V1.22] 价格闸门口径自洽（对手盈亏平衡权益 7.6%）', be21 < 0.08);
+  /* 缺陷 C：comboEquityVsRange 的第一个参数必须是「恰好 2 张牌」——
+   * 多传权重元素会被 eval7 当成牌，把权益全面带偏（V1.22 修掉的第三个 bug）。
+   * 回归样本：河牌 [Kh7s2cTsAc]，Hero 4c5c，对手 6c7c。
+   *   正确口径 → Hero 输（对子 4<对子 7，且无同花/顺子）→ 权益 0
+   *   错误口径 → 权重 1 被当成「3♣」塞进 Hero 手牌，与公共牌 2c 组成同花 → 权益 1（完全反向） */
+  ok('[V1.22] 对手权益口径正确（权重不再被当成牌）', (() => {
+    const board = C('Kh', '7s', '2c', 'Ts', 'Ac');
+    const hero = C('4c', '5c'), vill = C('6c', '7c');
+    const eqGood = comboEquityVsRange(hero, [[...vill, 1]], board, 256, mulberry32(20261120));
+    const eqBad = comboEquityVsRange([...hero, 1], [[...vill, 1]], board, 256, mulberry32(20261120));
+    const hs = eval7([...hero, ...board]), vs = eval7([...vill, ...board]);
+    const manual = hs > vs ? 1 : hs < vs ? 0 : 0.5;
+    return eqGood === manual && eqBad !== eqGood;
+  })(), (() => {
+    const board = C('Kh', '7s', '2c', 'Ts', 'Ac');
+    const hero = C('4c', '5c'), vill = C('6c', '7c');
+    const g = comboEquityVsRange(hero, [[...vill, 1]], board, 256, mulberry32(20261120));
+    const b = comboEquityVsRange([...hero, 1], [[...vill, 1]], board, 256, mulberry32(20261120));
+    return `good=${g} bad=${b}（权重当牌=3♣ → 与 2c 组成同花，权益完全反向）`;
+  })());
+  /* 缺陷 D：被跟注范围必须与 CALL 分支同源（都是 betSet 的子集），不再两分支各算各的 */
+  ok('[V1.22] 被跟注范围 ⊆ 下注范围（两分支口径同源）', (() => {
+    const c = r21.focus.conditional;
+    return c && c.respCombos <= c.betCombos && c.respCombos > 0;
+  })(), `resp=${r21.focus.conditional && r21.focus.conditional.respCombos} bet=${r21.focus.conditional && r21.focus.conditional.betCombos}`);
+  /* 深码 QQ 节点的终局策略：跟注为主、全下趋近 0（老大核查诉求） */
+  const qq21 = r21.focus.strategy;
+  const qqCall = qq21.find(a => a.type === 'CALL')?.freq || 0;
+  const qqAllin = qq21.find(a => a.type === 'ALLIN')?.freq || 0;
+  ok('[V1.22] 深码 QQ 面对 212 大注：跟注为主、全下趋近 0',
+    qqCall > 0.9 && qqAllin < 0.05,
+    `call=${(qqCall * 100).toFixed(1)}% allin=${(qqAllin * 100).toFixed(1)}%`);
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);

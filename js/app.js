@@ -1,21 +1,21 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.21.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.22.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.21.0';
+} from './hand.js?v=1.22.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, findCachedJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.21.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.21.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.21.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS } from './solver-core.js?v=1.21.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.21.0';
-import { rangesForDecision } from './range-by-action.js?v=1.21.0';
+} from './db.js?v=1.22.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.22.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.22.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS } from './solver-core.js?v=1.22.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.22.0';
+import { rangesForDecision } from './range-by-action.js?v=1.22.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -95,7 +95,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.21.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.22.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -187,11 +187,16 @@ function buildSolveReq(h, decisionIndex) {
   return {
     board, heroCards: h.heroCards || [], villainCards: h.villainCards || [], deadCards: h.deadCards || [],
     heroRange: ranges.hero, villainRange: ranges.villain, rangeNote: ranges.note,
+    // V1.22-⑥：价格闸门用「对手眼中的 Hero 范围」（按翻前应对档收窄），不写回已录数据
+    heroGateRange: ranges.heroGate ? ranges.heroGate.matrix : null,
+    heroGateInfo: ranges.heroGate ? { pct: ranges.heroGate.pct, label: ranges.heroGate.label, level: ranges.heroGate.level } : null,
     villainRangeLocked: ranges.villainLevel > 0,
     // 宽度已在派生层算好，求解器不再二次调整（否则松型画像会重复放大）
     villainRangePreNarrowed: ranges.widthInfo != null,
     rangeWidthInfo: ranges.widthInfo,
     pot, stack, facingBet, heroOOP: st.heroOOP, oppChecked,
+    // V1.22-⑤：对手后手（用于建模其再加注/全下的可行规模）
+    oppStack: Number.isFinite(Number(st.rem?.villain)) ? Number(st.rem.villain) : null,
     sizes: h.sizes, allowCheckRaise: h.allowCheckRaise, preset: h.preset,
     mode: h.mode, archetype: h.archetype, intensity: h.intensity,
     quality: h.quality || 'daily', targetMbb: h.targetMbb || null,
@@ -637,8 +642,16 @@ function liveWhyHtml(r, req, actsIn = null) {
   // 并展示手牌级隐含赔率——这是 K4 顶对弱踢脚不该盲目造池的核心依据。
   const cond = r.focus && r.focus.conditional;
   if (cond) {
+    /* V1.22：口径更新 —— 「被跟注范围」不再是「对手最强子集」，而是对手面对加注后
+     * **真正会跟注**的那部分（已剔除价格不划算而弃牌的组合、以及强到会 4bet/5bet 的怪物牌）。
+     * 因此你的权益通常高于对整个下注范围的权益，界面必须如实说明，否则会读成「权益被压缩」。 */
     lines.push(`范围条件化：call 面对对手下注范围（${cond.betCombos} 组合，含诈唬），你的权益 ${(cond.eqCall * 100).toFixed(1)}%；`
-      + `raise 被跟注则只剩价值范围（${cond.contCombos} 组合），权益降到 ${(cond.eqCont * 100).toFixed(1)}%。`);
+      + `raise 被跟注时，对手只有 ${cond.respCombos} 组合会跟注，你的权益 ${(cond.eqCont * 100).toFixed(1)}%。`);
+    if (cond.respRrCombos) {
+      lines.push(`对手响应三分支：弃牌 ${(cond.foldP * 100).toFixed(0)}% · 跟注 ${((cond.respCallP || 0) * 100).toFixed(0)}%`
+        + ` · 再加注（4bet/5bet）${((cond.respRrP || 0) * 100).toFixed(0)}%（${cond.respRrCombos} 组合怪物牌）；`
+        + `被再加注后你的权益 ${((cond.eqVsReraise || 0) * 100).toFixed(1)}%，该分支按弃牌计入。`);
+    }
     // V1.17：行动卡 EV 是「范围平均」，手牌级条件 EV 才是你这手牌的真实收益。
     // 补一行手牌级对比，直接呈现「面对 TAG 加注负 EV / 面对 LAG 加注可盈利」的结论。
     const st = (r.focus && r.focus.strategy) || [];
@@ -650,9 +663,11 @@ function liveWhyHtml(r, req, actsIn = null) {
       const raiseEvs = raiseIdx.map(x => evs[x.i]).filter(v => Number.isFinite(v));
       if (Number.isFinite(callEv) && raiseEvs.length) {
         const bestRaise = Math.max(...raiseEvs);
+        /* V1.22：加注 EV 以「弃牌为 0」的相对口径给出，TAG 下加注可能仍为正但低于跟注，
+         * 因此判定同时看绝对值与相对差（相对差才是「造池划不划算」的真正依据）。 */
         const verdict = bestRaise < 0
           ? '：面对该画像加注是负 EV，造池不划算'
-          : (callEv > bestRaise ? '：跟注收益更高' : '：加注收益更高');
+          : (callEv > bestRaise ? '：加注收益低于跟注，造池不划算' : '：加注收益更高');
         lines.push(`手牌级条件 EV：跟注 ${callEv >= 0 ? '+' : ''}${fmt(callEv)} BB，加注最高 ${bestRaise >= 0 ? '+' : ''}${fmt(bestRaise)} BB${verdict}。`);
       }
     }
@@ -957,7 +972,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.21.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.22.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {

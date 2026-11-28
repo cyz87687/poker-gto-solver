@@ -19,8 +19,8 @@
  * 设计约束：仅用于本次求解；不写回 hand.ranges，不改动 IndexedDB 已录数据。
  * Hero 手牌已知，其范围保持原样，避免手牌条件频率因手牌被排除而退化。
  */
-import { emptyMatrix, applyRangeWidth, matrixToCombos } from './cards.js?v=1.21.0';
-import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.21.0';
+import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength } from './cards.js?v=1.22.0';
+import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.22.0';
 
 /** 52 choose 2 —— 全范围组合总数，宽度百分比以此为分母 */
 export const TOTAL_COMBOS = 1326;
@@ -77,17 +77,27 @@ export function applyArchetypeToRange(actionMatrix, width, intensity = 1, action
   return out;
 }
 
-/** 与 cards.js 的 classScore 同源：牌型强度评分（用于按强度保留最强组合） */
+/**
+ * 翻前起手牌类强度评分（数值越大越强）。
+ *
+ * V1.22 重写。旧公式把口袋对与非同花放在两套互不兼容的量纲里：
+ *   口袋对 = 0.50 + i*0.038            → AA 0.956 / KK 0.918 / QQ 0.880
+ *   非同花 = 0.10 + hi*0.030 + lo*0.022 + 同花 0.085 + 间隔调整 + Broadway 加成（上限 0.98）
+ * 于是顶端被非同花占据，出现反常识排序：AKs 0.967 > AA 0.956、AQs 0.925 > KK 0.918、AKo 0.882 > QQ 0.880。
+ * 后果：「取最强 N 组合」时 AKo 一格 12 组合会整格压在 QQ 之前，把 QQ 完全挤出 5bet 范围，
+ * 对手范围里只剩 AA/AKo/AKs/AQs/KK（口袋对仅 12/30、QQ 缺席），AK 占 16/30，
+ * 于是 Hero 的 QQ 权益被系统性虚高（52.7%，真实约 37%）。
+ *
+ * 新口径与通用起手牌强度序一致：
+ *   AA > KK > QQ > JJ > AKs > TT > 99 > AQs > AKo > AJs > KQs > …
+ * 实现：口袋对按点数单调；非同花按「高张点数 + 同花加成 + 连张加成 − 间隔惩罚」。
+ * 注：cards.js 的 classScore 是「预设权重渐变函数」（刻度与 RANGE_PRESETS 的 cut 绑定），
+ *     本函数是「强度排序函数」，两者用途不同，不共用刻度。
+ */
 function strength(i, j) {
-  if (i === j) return 0.50 + i * 0.038;
+  // V1.22：强度公式迁到 cards.js 的 rankStrength（与 solver-core 的价值/诈唬带共用一份）
   const hi = Math.max(i, j), lo = Math.min(i, j);
-  const suited = i > j, gap = hi - lo;
-  let s = 0.10 + hi * 0.030 + lo * 0.022;
-  s += suited ? 0.085 : 0;
-  s += gap <= 1 ? 0.05 : gap <= 2 ? 0.03 : gap <= 4 ? 0 : -0.03;
-  if (hi === 12 && lo >= 10) s += 0.10;
-  if (hi >= 11 && lo >= 9) s += 0.03;
-  return Math.min(s, 0.98);
+  return rankStrength(hi, lo, i > j);                 // i>j → 同花（与 cards.js 的 matrix 约定一致）
 }
 
 /**
@@ -123,7 +133,15 @@ export function raiseLevelFraction(level, stackBB) {
   return deep ? Math.max(0.06, Math.round(base * 0.8 * 1000) / 1000) : base;
 }
 
-/** 按牌型强度把范围收窄到最强的 fraction 组合数；返回新矩阵，不修改输入 */
+/**
+ * 按牌型强度把范围收窄到最强的 fraction 组合数；返回新矩阵，不修改输入。
+ *
+ * V1.22：旧实现按「格子整块累加」，一个 12 组合的 AKo 格会把累计值从 20 直接跳到 32，
+ * 越过 limit 后立即 break —— 中间所有更弱的类别（尤其 QQ）被整格丢弃。
+ * 新实现改为「前缀语义」：按强度降序逐类纳入；装不下的那一类直接停止，
+ * 不再往下捡更弱的类别补位 → 范围 = 强度序列的一个前缀，类别完整、不会半类，
+ * 且最弱的缺口由「下一类装不下」自然界定（宽度略低于目标属正常）。
+ */
 export function narrowRangeTop(matrix, fraction, minWeight = 0.02) {
   if (!matrix || !(fraction > 0) || fraction >= 1) return matrix;
   const cells = [];
@@ -136,14 +154,17 @@ export function narrowRangeTop(matrix, fraction, minWeight = 0.02) {
     cells.push({ i, j, w, combos, s: strength(i, j) });
   }
   if (!cells.length) return matrix;
-  cells.sort((a, b) => b.s - a.s || b.w - a.w);
+  cells.sort((a, b) => b.s - a.s || b.w - a.w || (b.i - a.i) || (b.j - a.j));
   const out = emptyMatrix();
   const limit = total * fraction;
   let acc = 0;
   for (const c of cells) {
     if (acc >= limit) break;
-    out[c.i][c.j] = c.w;
-    acc += c.combos;
+    const next = acc + c.combos;
+    if (next <= limit) { out[c.i][c.j] = c.w; acc = next; continue; }
+    // 装不下：若超限量不超过缺口，纳入这一类（更接近目标宽度）后停止
+    if (next - limit <= limit - acc) { out[c.i][c.j] = c.w; acc = next; }
+    break;
   }
   return out;
 }
@@ -165,10 +186,50 @@ function sidePos(hand, side) {
 }
 
 /**
+ * V1.22-⑥：Hero 的「翻后应对范围」（价格闸门用）。
+ *
+ * 背景：Hero 的翻后范围由翻前行动决定 —— 跟了对手的 3bet，范围就只剩 QQ+/AK 一类；
+ * 但 hand.ranges.hero 是**位置预设**（BTN 开池约前 62%），完全没有按翻前加注链收窄。
+ * 价格闸门要回答的是「对手面对 Hero 的加注时，Hero 的范围有多强」，
+ * 对手只知道自己面对的是「跟了 3bet 的 BTN」，并不知道这是开池范围。
+ * 若用开池范围算，对手所有组合的权益被系统性抬高 → 判成「都能跟注」→ 弃牌率接近 0
+ * → Hero 的大尺度加注 EV 被虚抬（实测 K4 翻牌：加注至 44 BB 凭空多出 +23 BB）。
+ *
+ * 本函数只产出「对手眼中 Hero 的范围」，供价格闸门做权益基准；
+ * 不写回 hand.ranges、不改动 IndexedDB 已录数据、不改变 CFR 树使用的 Hero 范围。
+ *
+ * 宽度口径（占全范围 %）：
+ *   防守方（Hero 跟注了对手最后一手加注）：open 40 / 3bet 13 / 4bet 6 / 5bet 3 / 6bet+ 2
+ *   进攻方（Hero 自己最后加注）        ：open 42 / 3bet 10 / 4bet 5 / 5bet 2.5 / 6bet+ 1.5
+ */
+const HERO_DEFENSE_PCT = { 1: 40, 2: 13, 3: 6, 4: 3, 5: 2 };
+const HERO_AGGRESS_PCT = { 1: 42, 2: 10, 3: 5, 4: 2.5, 5: 1.5 };
+export function heroGateRangeMatrix(hand, decisionIndex = Infinity) {
+  const base = hand?.ranges?.hero || null;
+  if (!base) return null;
+  const chain = preflopRaiseChain(hand, decisionIndex);
+  if (!chain.length) return null;           // 无人加注 → 维持位置预设
+  const last = chain[chain.length - 1];
+  const level = Math.min(5, chain.length);  // 1=开池 2=3bet 3=4bet 4=5bet 5=6bet+
+  const heroIsAggressor = last.side === 'hero';
+  const pct = heroIsAggressor ? HERO_AGGRESS_PCT[level] : HERO_DEFENSE_PCT[level];
+  const presetCombos = matrixToCombos(base, [], 0.02, TOTAL_COMBOS).length;
+  if (!presetCombos) return null;
+  const targetCombos = Math.max(1, Math.round(pct / 100 * TOTAL_COMBOS));
+  const matrix = narrowRangeTop(base, targetCombos / presetCombos);
+  return {
+    matrix, level, pct, heroIsAggressor,
+    actualCombos: matrixToCombos(matrix, [], 0.02, TOTAL_COMBOS).length,
+    label: heroIsAggressor
+      ? `Hero 作为加注方（${level}bet 档）应对范围 ≈ ${pct}%`
+      : `Hero 应对 ${level}bet 的防守范围 ≈ ${pct}%`
+  };
+}
+
+/**
  * 决策点之前的翻前加注链（每次加注额高于当时桌面最高额者入链）。
  * 链序号即加注层级：第 1 位 = 开池，第 2 位 = 3bet，第 3 位 = 4bet，以此类推。
- */
-export function preflopRaiseChain(hand, decisionIndex = Infinity) {
+ */export function preflopRaiseChain(hand, decisionIndex = Infinity) {
   const actions = (hand && hand.actions) || [];
   const n = Math.max(0, Math.min(Number(decisionIndex) === Infinity ? actions.length : Number(decisionIndex), actions.length));
   const chain = [];
@@ -285,10 +346,11 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
   const mode = String(opts.mode || 'gto').toLowerCase();
   const styleWidth = mode === 'exploit' ? archetypeWidth(opts.archetype, opts.intensity) : 1;
   const built = buildPreflopRangeMatrix(hand, decisionIndex, { side: 'villain', styleWidth, stackBB: opts.stackBB });
+  const heroGate = heroGateRangeMatrix(hand, decisionIndex);
   if (!built) {
     return {
       hero, villain: villainBase, villainLevel: level, fraction: 1,
-      note: '', widthInfo: null
+      note: '', widthInfo: null, heroGate
     };
   }
   const t = built.target;
@@ -300,7 +362,7 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
     + `（GTO 基准 ${t.basePct.toFixed(1)}% × 结构修正 ${t.f.toFixed(2)} × 风格 ×${t.styleWidth.toFixed(2)}）`
     + `· 实际 ${built.actualCombos} 组合 / ${TOTAL_COMBOS}`;
   return {
-    hero, villain: built.matrix, villainLevel: level,
+    hero, villain: built.matrix, villainLevel: level, heroGate,
     fraction: built.targetCombos / built.presetCombos,
     note, widthInfo: {
       pct: t.pct, basePct: t.basePct, styleWidth: t.styleWidth, f: t.f,
