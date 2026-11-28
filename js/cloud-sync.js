@@ -1,0 +1,426 @@
+/* cloud-sync.js —— 云端同步（WorkBuddy Cloud Service / supabase-js 兼容数据面）
+ *
+ * 目标：统计面板数据（对局 sessions + 手牌 hands + 标签 tags）存在云端，
+ *      手机与网页读到同一份数据。
+ *
+ * 设计要点（数据保护优先，与 V1.x「不删数据」硬约束一致）：
+ *  1. 本地 IndexedDB 是工作副本，云端是跨设备共享真源；同步只做「按 updatedAt 取新」的合并，
+ *     绝不用一端的数据整体覆盖另一端。
+ *  2. 删除不硬删：本地删掉的记录在云端写 deleted=true 墓碑；云端墓碑带回本地时只移除本地副本。
+ *  3. 前端绝不手传 owner_id —— 由 DEFAULT auth.uid() 填充，RLS 强制 owner-only。
+ *  4. publishableKey 强制精确 Origin 匹配：域名不在白名单时直接降级本地模式并明确提示，不发请求。
+ *  5. 离线/未登录时全部功能照常（本地模式），云端只是同步层。
+ */
+import { state, commit } from './db.js?v=1.23.0';
+
+/* publicConfig —— 来自 workbuddy_cloud_service action=activate 的返回值；
+   若应用重建导致 endpoint/key 变化，需同步更新此处（并重新发布以对齐 Origin）。 */
+export const CLOUD_CONFIG = {
+  endpoint: 'https://poker-gto-review-74633.app.workbuddy.host',
+  oauthRelayBaseUrl: 'https://www.workbuddy.cn/v2/as/genie-baas/oauth',
+  publishableKey: 'wbpk_bI4MPWgzoIo5ahBlTfhLVC_h5w2TlePK1EF3Ocatmz4eNjENAXz55fP',
+  allowedOrigin: 'https://poker-gto-review-74633.app.workbuddy.host'
+};
+
+const META_KEY = 'poker_cloud_sync_state_v1';
+const TABLES = {
+  sessions: { table: 'poker_sessions', idCol: 'id' },
+  hands: { table: 'poker_hands', idCol: 'id' }
+};
+
+export const cloudState = {
+  sdkReady: false,     // 云端 SDK 是否加载成功
+  originOk: false,     // 当前域名是否在白名单（publishableKey 精确 Origin 匹配）
+  available: false,    // 可用 = SDK 就绪 && Origin 匹配
+  loggedIn: false,
+  user: null,
+  busy: false,
+  lastSyncAt: null,
+  lastError: '',
+  lastSummary: null
+};
+
+let client = null;
+let pushTimer = null;
+let onDataChanged = null;
+
+/* ---------------- 本地同步元数据（不进 IndexedDB，避免污染已录数据） ---------------- */
+function readSyncMeta() {
+  const empty = { seen: { sessions: {}, hands: {} }, localUpdated: { tags: null, prefs: null } };
+  try {
+    const raw = localStorage.getItem(META_KEY);
+    const o = raw ? JSON.parse(raw) : null;
+    if (!o || typeof o !== 'object') return empty;
+    return {
+      seen: {
+        sessions: (o.seen && o.seen.sessions) || {},
+        hands: (o.seen && o.seen.hands) || {}
+      },
+      localUpdated: {
+        tags: (o.localUpdated && o.localUpdated.tags) || null,
+        prefs: (o.localUpdated && o.localUpdated.prefs) || null
+      }
+    };
+  } catch (e) { return empty; }
+}
+function writeSyncMeta(meta) {
+  try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (e) { /* 配额不足时忽略 */ }
+}
+
+/* ---------------- SDK ---------------- */
+function sdkGlobal() {
+  return (typeof window !== 'undefined' && window.WorkBuddyCloud) ? window.WorkBuddyCloud : null;
+}
+function waitForSdk(ms = 8000) {
+  return new Promise(resolve => {
+    const t0 = Date.now();
+    const tick = () => {
+      const g = sdkGlobal();
+      if (g) return resolve(g);
+      if (Date.now() - t0 > ms) return resolve(null);
+      setTimeout(tick, 120);
+    };
+    tick();
+  });
+}
+
+/* ---------------- 初始化 + 登录态恢复 ---------------- */
+export async function initCloudSync(opts = {}) {
+  onDataChanged = opts.onDataChanged || null;
+  try {
+    cloudState.originOk = (typeof location !== 'undefined') && location.origin === CLOUD_CONFIG.allowedOrigin;
+  } catch (e) { cloudState.originOk = false; }
+
+  // 域名不在白名单：密钥按 Origin 精确授权，发请求必被拒 —— 直接降级本地模式，不等待 SDK
+  if (!cloudState.originOk) {
+    const here = typeof location !== 'undefined' ? location.origin : '(未知域名)';
+    cloudState.lastError = `当前域名 ${here} 不在云端白名单，云端同步不可用；请使用云端版域名 ${CLOUD_CONFIG.allowedOrigin}`;
+    cloudState.sdkReady = !!sdkGlobal();
+    return cloudState;
+  }
+
+  const g = await waitForSdk(opts.sdkTimeoutMs || 8000);
+  cloudState.sdkReady = !!g;
+  if (!g) {
+    cloudState.lastError = '云端 SDK 未加载（离线或 CDN 不可达），当前为本地模式';
+    return cloudState;
+  }
+  client = g.createWorkBuddyCloud({
+    endpoint: CLOUD_CONFIG.endpoint,
+    oauthRelayBaseUrl: CLOUD_CONFIG.oauthRelayBaseUrl,
+    publishableKey: CLOUD_CONFIG.publishableKey
+  });
+  cloudState.available = true;
+
+  try {
+    const url = new URL(location.href);
+    const hasCallback = url.searchParams.has('code') || url.searchParams.has('error');
+    if (hasCallback) {
+      const provider = url.searchParams.get('provider');
+      if (provider === 'workbuddy' && typeof client.auth.handleWorkBuddyCallback === 'function') {
+        const { data, error } = await client.auth.handleWorkBuddyCallback();
+        if (error) {
+          cloudState.lastError = error.message || '登录失败';
+        } else if (data) {
+          for (const k of ['code', 'state', 'provider']) url.searchParams.delete(k);
+          history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+          cloudState.loggedIn = true;
+          cloudState.user = data.user || null;
+        }
+      } else {
+        cloudState.lastError = '授权回调缺少有效的登录方式，请重新登录。';
+      }
+    } else {
+      const { data, error } = await client.auth.getSession();
+      if (!error && data) {
+        cloudState.loggedIn = true;
+        cloudState.user = data.user || null;
+      }
+    }
+  } catch (e) {
+    cloudState.lastError = e && e.message ? e.message : String(e);
+  }
+  return cloudState;
+}
+
+/* ---------------- 登录 / 登出 ---------------- */
+export async function cloudSignIn() {
+  if (!client) return { error: cloudState.lastError || '云端 SDK 未就绪（当前为本地模式）' };
+  try {
+    const back = new URL(location.href);
+    back.pathname = '/';
+    back.hash = '';
+    for (const k of ['code', 'state', 'provider']) back.searchParams.delete(k);
+    const { data, error } = await client.auth.signInWithOAuth({ provider: 'workbuddy', redirectTo: back.toString() });
+    if (error) return { error: error.message || '登录失败' };
+    if (!data || !data.url) return { error: '未取得授权地址' };
+    location.assign(data.url);
+    return { ok: true };
+  } catch (e) {
+    return { error: e && e.message ? e.message : String(e) };
+  }
+}
+export async function cloudSignOut() {
+  if (!client) return { error: '云端 SDK 未就绪' };
+  const { error } = await client.auth.signOut();
+  cloudState.loggedIn = false;
+  cloudState.user = null;
+  cloudState.lastSyncAt = null;
+  cloudState.lastSummary = null;
+  return { error: error ? (error.message || '登出失败') : null };
+}
+
+/* ---------------- 数据面读写 ---------------- */
+async function fetchCloudRows(table, idCol) {
+  const { data, error } = await client.database.from(table).select(`${idCol}, payload, deleted, updated_at`);
+  if (error) throw new Error(error.message || '云端读取失败');
+  return Array.isArray(data) ? data : [];
+}
+async function writeCloudRow(table, id, row) {
+  const payload = { payload: row.payload || {}, deleted: !!row.deleted, updated_at: row.updated_at };
+  const upd = await client.database.from(table).update(payload).eq('id', id).select();
+  if (!upd.error && Array.isArray(upd.data) && upd.data.length) return { ok: true };
+  if (upd.error && upd.error.code !== '23505') return { ok: false, error: upd.error.message };
+  const ins = await client.database.from(table).insert({ id, ...payload }).select();
+  if (!ins.error) return { ok: true };
+  if (ins.error.code === '23505') {
+    const retry = await client.database.from(table).update(payload).eq('id', id).select();
+    if (!retry.error && Array.isArray(retry.data) && retry.data.length) return { ok: true };
+  }
+  return { ok: false, error: ins.error.message || '写入失败' };
+}
+function tsOf(v) { const t = Date.parse(v || ''); return Number.isFinite(t) ? t : 0; }
+function localStamp(rec) {
+  return rec.updatedAt || rec.createdAt || new Date().toISOString();
+}
+
+/* ---------------- 单表合并（拉 + 推 + 墓碑） ----------------
+ * planTableMerge 是纯函数：只根据「本地列表 / 云端行 / 已见过快照」算出动作计划，不碰网络与数据库。
+ * 便于单元测试，也便于保证「取新不覆盖」的语义稳定。
+ */
+export function planTableMerge(kind, localList, cloudRows, seen) {
+  const { idCol } = TABLES[kind];
+  const cloudMap = new Map(cloudRows.map(r => [r[idCol], r]));
+  const localMap = new Map(localList.map(r => [r.id, r]));
+  const actions = [];
+  const summary = { pulled: 0, pushed: 0, removed: 0, tombstoned: 0 };
+
+  // 1) 云端有、本地没有 → 拉取；若是本地此前删掉的（seen 里见过）→ 写墓碑
+  for (const [id, row] of cloudMap) {
+    if (localMap.has(id)) continue;
+    if (seen[id]) {
+      actions.push({ op: 'tombstone', id, payload: {}, updated_at: new Date().toISOString() });
+      summary.tombstoned++;
+      continue;
+    }
+    if (row.deleted) continue;
+    const payload = row.payload || {};
+    if (!payload.id) payload.id = id;
+    actions.push({ op: 'pull', id, payload, updated_at: row.updated_at });
+    summary.pulled++;
+  }
+
+  // 2) 本地有 → 比对 updatedAt 取新
+  for (const [id, rec] of localMap) {
+    const row = cloudMap.get(id);
+    const lts = localStamp(rec);
+    if (!row) {
+      actions.push({ op: 'push', id, payload: rec, updated_at: lts });
+      summary.pushed++;
+      continue;
+    }
+    const cts = tsOf(row.updated_at);
+    const ltsMs = tsOf(lts);
+    if (row.deleted) {
+      if (cts >= ltsMs) {
+        actions.push({ op: 'remove', id, payload: null, updated_at: row.updated_at });
+        summary.removed++;
+      } else {
+        actions.push({ op: 'push', id, payload: rec, updated_at: lts });
+        summary.pushed++;
+      }
+      continue;
+    }
+    if (ltsMs > cts) {
+      actions.push({ op: 'push', id, payload: rec, updated_at: lts });
+      summary.pushed++;
+    } else {
+      const payload = row.payload || {};
+      if (!payload.id) payload.id = id;
+      actions.push({ op: 'pull', id, payload, updated_at: row.updated_at });
+      summary.pulled++;
+    }
+  }
+  return { actions, summary };
+}
+
+/** 按计划落地本地：云端版本覆盖 / 补充本地，云端墓碑移除本地 */
+export function applyMergePlan(localList, plan) {
+  const byId = new Map(localList.map(r => [r.id, r]));
+  for (const a of plan.actions) {
+    if (a.op === 'pull') byId.set(a.id, a.payload);
+    else if (a.op === 'remove') byId.delete(a.id);
+  }
+  return [...byId.values()];
+}
+
+async function syncTable(kind, localList) {
+  const { table, idCol } = TABLES[kind];
+  const rows = await fetchCloudRows(table, idCol);
+  const meta = readSyncMeta();
+  const seen = meta.seen[kind];
+
+  const plan = planTableMerge(kind, localList, rows, seen);
+  const errors = [];
+  for (const a of plan.actions) {
+    if (a.op === 'pull' || a.op === 'remove') continue;
+    const r = await writeCloudRow(table, a.id, { payload: a.payload, deleted: a.op === 'tombstone', updated_at: a.updated_at });
+    if (!r.ok) errors.push(`${a.id}: ${r.error}`);
+  }
+
+  for (const id of rows.map(r => r[idCol])) seen[id] = true;
+  for (const rec of localList) seen[rec.id] = true;
+  writeSyncMeta(meta);
+
+  const items = applyMergePlan(localList, plan);
+  return { items, ...plan.summary, errors };
+}
+
+/* ---------------- 元数据（标签 / 偏好） ---------------- */
+/** 纯函数：按 localUpdated 时间戳决定「拉云端」还是「推本地」 */
+export function planMetaMerge(localTags, localPrefs, metaRows, localUpdated) {
+  const map = new Map(metaRows.map(r => [r.key, r]));
+  const actions = [];
+  const summary = { pushed: 0, pulled: 0 };
+  const now = new Date().toISOString();
+
+  const tagsRow = map.get('tags');
+  if (!tagsRow) {
+    actions.push({ op: 'push', key: 'tags', payload: localTags, updated_at: now });
+    summary.pushed++;
+  } else if (!localUpdated.tags || tsOf(tagsRow.updated_at) > tsOf(localUpdated.tags)) {
+    if (Array.isArray(tagsRow.payload)) {
+      actions.push({ op: 'pull', key: 'tags', payload: tagsRow.payload, updated_at: tagsRow.updated_at });
+      summary.pulled++;
+    }
+  }
+
+  const prefsRow = map.get('prefs');
+  if (!prefsRow) {
+    actions.push({ op: 'push', key: 'prefs', payload: localPrefs, updated_at: now });
+    summary.pushed++;
+  } else if (!localUpdated.prefs || tsOf(prefsRow.updated_at) > tsOf(localUpdated.prefs)) {
+    const p = prefsRow.payload && typeof prefsRow.payload === 'object' ? prefsRow.payload : null;
+    if (p && p.currency) {
+      actions.push({ op: 'pull', key: 'prefs', payload: p, updated_at: prefsRow.updated_at });
+      summary.pulled++;
+    }
+  }
+  return { actions, summary };
+}
+
+async function syncMeta() {
+  const rows = await fetchCloudRows('poker_meta', 'key');
+  const meta = readSyncMeta();
+  const localTags = state().tags.slice();
+  const localPrefs = { currency: state().settings?.currency || '¥' };
+  const plan = planMetaMerge(localTags, localPrefs, rows, meta.localUpdated);
+  const out = { tags: null, prefs: null, pushed: 0, pulled: 0, errors: [] };
+
+  for (const a of plan.actions) {
+    if (a.op === 'pull') {
+      if (a.key === 'tags') out.tags = a.payload; else out.prefs = a.payload;
+      meta.localUpdated[a.key] = a.updated_at;
+      out.pulled++;
+      continue;
+    }
+    const payload = { payload: a.payload, updated_at: a.updated_at };
+    let r = await client.database.from('poker_meta').insert({ key: a.key, ...payload }).select();
+    if (r.error && r.error.code === '23505') {
+      r = await client.database.from('poker_meta').update(payload).eq('key', a.key).select();
+    }
+    if (!r.error) {
+      meta.localUpdated[a.key] = a.updated_at;
+      out.pushed++;
+    } else {
+      out.errors.push(`${a.key}: ${r.error.message}`);
+    }
+  }
+  writeSyncMeta(meta);
+  return out;
+}
+
+/* ---------------- 对外主入口 ---------------- */
+export async function syncNow(opts = {}) {
+  if (!cloudState.available) return { error: cloudState.lastError || '云端同步不可用（当前域名或 SDK 未就绪）' };
+  if (!cloudState.loggedIn) return { error: '尚未登录 WorkBuddy 账号' };
+  if (cloudState.busy) return { error: '同步进行中，请稍候' };
+
+  cloudState.busy = true;
+  cloudState.lastError = '';
+  try {
+    const { data: session, error: sErr } = await client.auth.getSession();
+    if (sErr || !session) {
+      cloudState.loggedIn = false;
+      cloudState.user = null;
+      return { error: '登录状态已失效，请重新登录' };
+    }
+    cloudState.user = session.user || null;
+
+    const ses = await syncTable('sessions', state().sessions);
+    const han = await syncTable('hands', state().hands);
+    const met = await syncMeta();
+
+    commit(s => {
+      s.sessions = ses.items;
+      s.hands = han.items;
+      if (met.tags && Array.isArray(met.tags)) s.tags = met.tags;
+      if (met.prefs && met.prefs.currency) s.settings.currency = met.prefs.currency;
+    });
+
+    const summary = {
+      at: new Date().toISOString(),
+      sessions: ses, hands: han, meta: met,
+      changed: ses.pulled + ses.pushed + ses.removed + han.pulled + han.pushed + han.removed + met.pushed + met.pulled
+    };
+    cloudState.lastSyncAt = summary.at;
+    cloudState.lastSummary = summary;
+    const errs = [...(ses.errors || []), ...(han.errors || []), ...(met.errors || [])];
+    if (errs.length) cloudState.lastError = `部分记录同步失败：${errs.slice(0, 3).join('；')}`;
+
+    if (summary.changed > 0 && onDataChanged) {
+      try { onDataChanged(summary); } catch (e) { /* 渲染失败不影响同步结果 */ }
+    }
+    return { ok: true, summary };
+  } catch (e) {
+    cloudState.lastError = e && e.message ? e.message : String(e);
+    return { error: cloudState.lastError };
+  } finally {
+    cloudState.busy = false;
+  }
+}
+
+/** 数据变更后延迟推送（防抖），避免连续操作打爆云端 */
+export function scheduleCloudPush(delay = 1500) {
+  if (!cloudState.available || !cloudState.loggedIn) return;
+  if (pushTimer) clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => { pushTimer = null; syncNow({ silent: true }); }, delay);
+}
+
+/** 供 UI 展示的状态快照 */
+export function cloudStatus() {
+  return {
+    ...cloudState,
+    name: cloudState.user && cloudState.user.name ? cloudState.user.name : '',
+    origin: typeof location !== 'undefined' ? location.origin : '',
+    allowedOrigin: CLOUD_CONFIG.allowedOrigin
+  };
+}
+
+/** 清理「已见过」快照 —— 用于「清理全部本地数据」等场景：
+ *  清空后下一轮同步不会把云端记录误判为「本地已删除」而写墓碑，云端数据保持原样。 */
+export function resetCloudSyncSeen() {
+  const meta = readSyncMeta();
+  meta.seen = { sessions: {}, hands: {} };
+  writeSyncMeta(meta);
+}

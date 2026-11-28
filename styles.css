@@ -74,6 +74,11 @@ tr:last-child td{border-bottom:0}
 .tag{display:inline-block;background:var(--surface-2);border-radius:5px;padding:1px 6px;font-size:11px;color:var(--text-2);margin:1px 3px 1px 0}
 .badge{display:inline-block;border-radius:5px;padding:1px 6px;font-size:11px;font-weight:600}
 .badge.hi{background:#e6f6ec;color:#0f7a4d}.badge.mid{background:#fff2dc;color:#94610b}.badge.lo{background:#fdeaea;color:#b02b2b}.badge.zero{background:#f0f1f4;color:#6c7480}
+/* 云端同步状态徽标 */
+.cloud-badge{display:inline-block;border-radius:20px;padding:2px 10px;font-size:11px;font-weight:600;border:1px solid transparent}
+.cloud-badge.on{background:#e6f6ec;color:#0f7a4d;border-color:#bfe4ce}
+.cloud-badge.idle{background:#fff2dc;color:#94610b;border-color:#f0dcb4}
+.cloud-badge.off{background:#f0f1f4;color:#6c7480;border-color:#e0e2e7}
 .notice{background:var(--warn-soft);border:1px solid #f2ddb2;color:#7a4a08;border-radius:9px;padding:9px 11px;font-size:12px}
 .notice.info{background:var(--accent-soft);border-color:#cdd7f8;color:#2f45a8}
 .notice.danger{background:#fdeeee;border-color:#f4cccc;color:#a02a2a}

@@ -1416,5 +1416,93 @@ Turn: [3d7h9h4s]  BB bet 212.0`;
     `call=${(qqCall * 100).toFixed(1)}% allin=${(qqAllin * 100).toFixed(1)}%`);
 }
 
+console.log('\n[V1.23] 云端同步合并算法（统计面板手机/网页同源）');
+{
+  const { planTableMerge, applyMergePlan, planMetaMerge } = await import('../js/cloud-sync.js');
+  const T0 = '2026-11-20T00:00:00.000Z';
+  const T1 = '2026-11-20T01:00:00.000Z';
+  const T2 = '2026-11-20T02:00:00.000Z';
+  const rec = (id, updatedAt, extra = {}) => ({ id, updatedAt, ...extra });
+  const row = (id, updated_at, payload, deleted = false) => ({ id, payload, deleted, updated_at });
+
+  /* 1) 本地有、云端没有 → 推送（不产生 pull，data 不丢） */
+  {
+    const plan = planTableMerge('sessions', [rec('s1', T1)], [], {});
+    const ops = plan.actions.map(a => a.op);
+    ok('[V1.23] 本地新增 → 推送云端', ops.length === 1 && ops[0] === 'push' && plan.summary.pushed === 1, 'ops=' + ops.join(','));
+  }
+  /* 2) 云端较新 → 拉取覆盖本地（手机拿到网页端的更新） */
+  {
+    const plan = planTableMerge('sessions', [rec('s1', T0, { name: '旧' })], [row('s1', T1, { id: 's1', name: '新' })], {});
+    const pull = plan.actions.find(a => a.op === 'pull');
+    ok('[V1.23] 云端较新 → 拉取覆盖本地', !!pull && pull.payload.name === '新' && plan.summary.pulled === 1);
+    const merged = applyMergePlan([rec('s1', T0, { name: '旧' })], plan);
+    ok('[V1.23] 拉取后本地为云端版本', merged.length === 1 && merged[0].name === '新');
+  }
+  /* 3) 本地较新 → 推送覆盖云端（网页端拿到手机的更新） */
+  {
+    const plan = planTableMerge('hands', [rec('h1', T2, { note: '本地新' })], [row('h1', T1, { id: 'h1', note: '云端旧' })], {});
+    const push = plan.actions.find(a => a.op === 'push');
+    ok('[V1.23] 本地较新 → 推送覆盖云端', !!push && push.payload.note === '本地新' && plan.summary.pushed === 1);
+  }
+  /* 4) 云端有、本地没有且此前未见过 → 拉取（另一端新增的数据出现在本机） */
+  {
+    const plan = planTableMerge('hands', [], [row('h9', T1, { id: 'h9', note: '另一端新增' })], {});
+    const pull = plan.actions.find(a => a.op === 'pull');
+    ok('[V1.23] 他端新增 → 本机拉取', !!pull && pull.payload.note === '另一端新增' && plan.summary.pulled === 1);
+  }
+  /* 5) 本地删除 → 写墓碑（云端保留 deleted 标记，绝不硬删） */
+  {
+    const plan = planTableMerge('hands', [], [row('h1', T1, { id: 'h1' })], { h1: true });
+    const tomb = plan.actions.find(a => a.op === 'tombstone');
+    ok('[V1.23] 本地删除 → 写墓碑而非硬删', !!tomb && plan.summary.tombstoned === 1 && plan.actions.every(a => a.op !== 'delete'));
+  }
+  /* 6) 云端墓碑 → 本地移除该记录 */
+  {
+    const plan = planTableMerge('hands', [rec('h1', T0)], [row('h1', T1, {}, true)], {});
+    const rm = plan.actions.find(a => a.op === 'remove');
+    ok('[V1.23] 云端墓碑 → 本地移除', !!rm && plan.summary.removed === 1);
+    const merged = applyMergePlan([rec('h1', T0)], plan);
+    ok('[V1.23] 墓碑移除后本地不再有该手牌', merged.length === 0);
+  }
+  /* 7) 云端墓碑但本地更新更晚 → 本地复活（推 deleted=false） */
+  {
+    const plan = planTableMerge('hands', [rec('h1', T2)], [row('h1', T1, {}, true)], {});
+    const push = plan.actions.find(a => a.op === 'push');
+    ok('[V1.23] 墓碑 vs 更新 → 以较新者为准', !!push && plan.summary.pushed === 1 && plan.summary.removed === 0);
+  }
+  /* 8) 时间戳相同 → 以云端为准，不产生多余写入 */
+  {
+    const plan = planTableMerge('sessions', [rec('s1', T1)], [row('s1', T1, { id: 's1' })], {});
+    ok('[V1.23] 时间戳相同 → 云端为准且不产生写入', plan.summary.pushed === 0 && plan.summary.pulled === 1);
+  }
+  /* 9) 合并不丢数据：本地 A/B，云端 A(旧)/C → 结果 A(云端版)+B+C */
+  {
+    const local = [rec('A', T1, { v: 'localA' }), rec('B', T1, { v: 'localB' })];
+    const cloud = [row('A', T2, { id: 'A', v: 'cloudA' }), row('C', T1, { id: 'C', v: 'cloudC' })];
+    const plan = planTableMerge('sessions', local, cloud, {});
+    const merged = applyMergePlan(local, plan);
+    const ids = merged.map(m => m.id).sort();
+    ok('[V1.23] 合并不丢记录（本地 B 与云端 C 都在）', ids.join(',') === 'A,B,C' && merged.find(m => m.id === 'A').v === 'cloudA', 'ids=' + ids.join(','));
+  }
+  /* 10) 元数据：首次推标签；云端较新则拉标签 */
+  {
+    const p1 = planMetaMerge(['河杀'], { currency: '¥' }, [], { tags: null, prefs: null });
+    ok('[V1.23] 标签首次同步 → 推送', p1.actions.some(a => a.op === 'push' && a.key === 'tags'));
+    const p2 = planMetaMerge(['旧标签'], { currency: '¥' }, [{ key: 'tags', payload: ['新标签'], updated_at: T2, deleted: false }], { tags: T1, prefs: T1 });
+    const pull = p2.actions.find(a => a.op === 'pull' && a.key === 'tags');
+    ok('[V1.23] 云端标签较新 → 拉取', !!pull && pull.payload[0] === '新标签');
+  }
+  /* 11) 合并动作集合受限：只允许 push/pull/remove/tombstone，绝不出现云端硬删除 */
+  {
+    const plans = [
+      planTableMerge('hands', [rec('x', T1)], [row('x', T2, { id: 'x' }), row('y', T1, { id: 'y' }, true)], { y: true }),
+      planTableMerge('sessions', [], [row('z', T1, { id: 'z' })], { z: true })
+    ];
+    const allowed = new Set(['push', 'pull', 'remove', 'tombstone']);
+    ok('[V1.23] 合并动作集合受限（无云端硬删除）', plans.every(p => p.actions.every(a => allowed.has(a.op))));
+  }
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);
 if (fail) process.exit(1);

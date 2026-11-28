@@ -1,21 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.22.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.23.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.22.0';
+} from './hand.js?v=1.23.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, findCachedJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.22.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.22.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.22.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS } from './solver-core.js?v=1.22.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.22.0';
-import { rangesForDecision } from './range-by-action.js?v=1.22.0';
+} from './db.js?v=1.23.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.23.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.23.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS } from './solver-core.js?v=1.23.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.23.0';
+import { rangesForDecision } from './range-by-action.js?v=1.23.0';
+import { initCloudSync, syncNow, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen } from './cloud-sync.js?v=1.23.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -31,6 +32,12 @@ let ui = { wizTab: 'wizard', resTab: null, period: 'all', filters: { sign: 'all'
 let pendingPick = null;
 let previewResult = null;
 let toastTimer = null;
+/* 会改变「对局 / 手牌 / 标签」的动作 → 触发云端推送（防抖）。
+   注意：clearAll 不在其中 —— 本地全量清理不写云端墓碑（云端数据保持不变）。 */
+const CLOUD_PUSH_ACTIONS = new Set([
+  'saveSession', 'delSession', 'resSave', 'resFav', 'applyTag', 'doBind', 'unbindHand',
+  'libFav', 'libDel', 'impMerge', 'impOverwrite'
+]);
 // 实时预览：纯内存态，不写入任何持久化数据。数据保护：只读 hand，绝不修改/删除已录入内容。
 let livePreview = { key: '', status: 'idle', result: null, pct: 0, error: '' };
 // 已受理的剥削画像指纹：切换模式/画像/强度后须点「确认并重新解算」才受理，其他参数仍自动重算
@@ -95,7 +102,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.22.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.23.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -223,6 +230,7 @@ function submitSolve(h, decisionIndex) {
   if (!v.ok) { openReadiness(rd); return; }
   if (!v.solveAllowed) { openReadiness(rd); return; }
   upsertHand(h);
+  scheduleCloudPush();
   const req = buildSolveReq(h, decisionIndex);
   const params = { mode: h.mode, archetype: h.archetype, intensity: h.intensity, sizes: h.sizes, pot: req.pot, stack: req.stack, decisionIndex, preset: h.preset, quality: h.quality || 'daily', targetMbb: h.targetMbb || null };
   const key = jobCacheKey(h, params);
@@ -972,7 +980,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.22.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.23.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -1605,12 +1613,43 @@ function readSessionForm(id) {
   };
 }
 
+/* ---------------- 云端同步面板 ---------------- */
+function cloudPanelHtml() {
+  const st = cloudStatus();
+  let badge = '<span class="cloud-badge off">本地模式</span>';
+  let body = '';
+  if (!st.originOk) {
+    badge = '<span class="cloud-badge off">本地模式</span>';
+    body = `<div class="notice info">当前访问域名 <span class="mono">${esc(st.origin)}</span> 不在云端白名单内，云端同步不可用。<br>云端版地址：<span class="mono">${esc(st.allowedOrigin)}</span><br><span class="tiny muted">云端密钥按域名精确授权，换域名后需重新发布；GitHub Pages 域名下自动保持本地模式。</span></div>`;
+  } else if (!st.sdkReady) {
+    badge = '<span class="cloud-badge off">本地模式</span>';
+    body = `<div class="notice info">云端 SDK 未加载（离线或 CDN 不可达）。当前所有数据仍保存在本机浏览器，功能不受影响；联网后刷新页面即可启用云端同步。</div>`;
+  } else if (!st.loggedIn) {
+    badge = '<span class="cloud-badge idle">未登录</span>';
+    body = `<div class="small muted" style="margin-bottom:8px">统计面板数据（对局 / 手牌 / 标签）保存在云端，登录后手机与网页读到同一份数据。</div>
+      <div class="row"><button class="btn primary" data-act="cloudLogin">使用 WorkBuddy 登录</button></div>`;
+  } else {
+    const sum = st.lastSummary;
+    const detail = sum
+      ? `上次同步：${sum.sessions.pushed} 推 / ${sum.sessions.pulled} 拉（对局）· ${sum.hands.pushed} 推 / ${sum.hands.pulled} 拉（手牌）`
+      : '尚未同步';
+    badge = '<span class="cloud-badge on">已连接</span>';
+    body = `<div class="small muted" style="margin-bottom:8px">已登录：<b>${esc(st.name || 'WorkBuddy 用户')}</b> · 数据源：云端（手机与网页同源）</div>
+      <div class="row"><button class="btn primary" data-act="cloudSync" ${st.busy ? 'disabled' : ''}>${st.busy ? '同步中…' : '立即同步'}</button>
+        <button class="btn" data-act="cloudLogout">退出登录</button></div>
+      <div class="tiny muted" style="margin-top:8px">${esc(detail)}${st.lastSyncAt ? ' · 最近同步 ' + esc(String(st.lastSyncAt).replace('T', ' ').slice(0, 19)) : ''}</div>
+      ${st.lastError ? `<div class="tiny" style="color:var(--down,#c0392b);margin-top:4px">${esc(st.lastError)}</div>` : ''}`;
+  }
+  return `<div class="card" id="cloudPanel"><div class="card-title"><h2>云端同步</h2>${badge}</div>${body}</div>`;
+}
+
 /* ---------------- 统计 ---------------- */
 function renderStats() {
   const s = computeStats(ui.period);
   app.innerHTML = `<div class="page-head"><div><h1>统计面板</h1><p class="sub">基于已录入对局与手牌 · 红涨绿跌</p></div>
     <div class="chips">${[['7d', '7 天'], ['30d', '30 天'], ['quarter', '本季'], ['all', '全部']].map(([k, n]) => `<button class="chip ${ui.period === k ? 'on' : ''}" data-act="setPeriod" data-v="${k}">${n}</button>`).join('')}</div></div>
   <div class="notice ${s.sampleWarning ? '' : 'info'}" >样本偏差提示：VPIP / PFR / 3bet / bb·100 与平均每手盈利仅基于<b>已录入手牌</b>计算（n=${s.handCount}），非全部实战手数。${s.sampleWarning ? '<b>样本不足 100 手，统计不稳定。</b>' : ''}</div>
+  ${cloudPanelHtml()}
   <div class="grid g4" style="margin-top:12px">
     ${kpi('总场次', s.sessionCount)}
     ${kpi('总买入', money(s.totalBuyin))}
@@ -1684,6 +1723,7 @@ function renderBackup() {
     ${statLine('对局 / 手牌 / 任务', `${s.sessions.length} / ${s.hands.length} / ${s.jobs.length}`)}
     <div class="row" style="margin-top:10px"><button class="btn danger" data-act="clearAll">清理全部本地数据</button></div>
   </div>
+  ${cloudPanelHtml()}
   <div class="card"><h2>部署说明</h2><div class="small muted">纯静态站点，可直接推送到 GitHub 仓库并开启 GitHub Pages；无后端、无构建步骤。本地预览请通过 HTTP 服务打开（ES Module Worker 不支持 file:// 协议）。</div></div>`;
 }
 
@@ -1837,7 +1877,7 @@ function openCardPicker(kind, idx) {
   openModal(html);
 }
 
-function handleAct(act, ds, ev) {
+async function handleAct(act, ds, ev) {
   const id = ds.id, v = ds.v;
   switch (act) {
     case 'go': go(v); break;
@@ -2259,19 +2299,40 @@ function handleAct(act, ds, ev) {
       const input = $('#importFile'); if (!input) break;
       input.dataset.mode = act === 'impOverwrite' ? 'overwrite' : 'merge'; input.click(); break;
     }
-    case 'clearAll': confirmDialog('清理全部本地数据', '此操作不可撤销：将删除全部对局、手牌、求解结果与设置。建议先导出 JSON 备份。', () => {
+    /* 云端同步 */
+    case 'cloudLogin': {
+      const r = await cloudSignIn();
+      if (r && r.error) toast('登录失败：' + r.error);
+      break;
+    }
+    case 'cloudLogout': {
+      const r = await cloudSignOut();
+      toast(r && r.error ? ('退出失败：' + r.error) : '已退出登录（本地数据保留）');
+      render(); break;
+    }
+    case 'cloudSync': {
+      toast('同步中…');
+      const r = await syncNow();
+      if (r && r.error) { toast('同步失败：' + r.error); render(); break; }
+      const sum = r.summary;
+      toast(`同步完成：对局 ${sum.sessions.pushed} 推 / ${sum.sessions.pulled} 拉 · 手牌 ${sum.hands.pushed} 推 / ${sum.hands.pulled} 拉`);
+      render(); break;
+    }
+    case 'clearAll': confirmDialog('清理全部本地数据', '此操作不可撤销：将删除全部对局、手牌、求解结果与设置。建议先导出 JSON 备份。若已开启云端同步，云端数据不会被删除，下次同步会重新拉回。', () => {
       commit(s => { const d = defaultState(); Object.keys(s).forEach(k => delete s[k]); Object.assign(s, d); });
+      resetCloudSyncSeen();
       wizard = null; ui = { wizTab: 'wizard', resTab: null, period: '30d', filters: { sign: 'all', type: 'all', q: '' }, lib: { q: '', tag: '', fav: false }, act: { street: null, actor: null, bulk: false } };
       go('dashboard'); toast('本地数据已清理');
     }, '确认清理'); break;
     default: break;
   }
+  if (CLOUD_PUSH_ACTIONS.has(act)) scheduleCloudPush();
 }
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-act]');
   if (!t) return;
   e.preventDefault();
-  try { handleAct(t.dataset.act, t.dataset, e); } catch (err) { showFatal(err); }
+  try { const p = handleAct(t.dataset.act, t.dataset, e); if (p && p.catch) p.catch(err => showFatal(err)); } catch (err) { showFatal(err); }
 });
 document.querySelectorAll('#nav button').forEach(b => b.addEventListener('click', () => go(b.dataset.route)));
 
@@ -2292,6 +2353,26 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.3 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.23 · 翻前 / 翻后';
   render();
+  // 云端同步：初始化与首轮同步都不阻塞本地功能（离线 / 未登录 / 域名不匹配时自动降级为本地模式）
+  try {
+    await initCloudSync({ onDataChanged: () => render() });
+    const st = cloudStatus();
+    const cur = routeInfo().name;
+    if (cur === 'stats' || cur === 'backup') render();
+    if (st.available && st.loggedIn) {
+      const r = await syncNow();
+      if (r && r.error) console.warn('[cloud-sync]', r.error);
+    }
+  } catch (e) {
+    console.warn('[cloud-sync] 初始化失败：', e && e.message ? e.message : e);
+  }
 })();
+
+/* 回到前台时补一次同步（手机切回页面时把另一端的最新数据拉回来） */
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  const st = cloudStatus();
+  if (st.available && st.loggedIn && !st.busy) syncNow().catch(() => {});
+});
