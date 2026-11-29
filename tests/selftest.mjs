@@ -1504,5 +1504,62 @@ console.log('\n[V1.23] 云端同步合并算法（统计面板手机/网页同�
   }
 }
 
+console.log('\n[V1.24] 台账迁移云端：jobs 纳入同步 + 种子导入');
+{
+  const { planTableMerge, applyMergePlan, planSeedImport } = await import('../js/cloud-sync.js');
+  const { LEDGER_SEED } = await import('../js/ledger-seed.js');
+  const T1 = '2026-11-20T01:00:00.000Z';
+  const T2 = '2026-11-20T02:00:00.000Z';
+
+  /* 1) jobs 已纳入同步表范围（此前只有 sessions/hands → 手牌到了云端点开显示「求解任务不存在」） */
+  {
+    const local = [{ id: 'job_a', createdAt: T1, status: 'done' }];
+    const plan = planTableMerge('jobs', local, [], {});
+    ok('[V1.24] jobs 已纳入同步表范围', plan.actions.length === 1 && plan.actions[0].op === 'push',
+      'ops=' + plan.actions.map(a => a.op).join(','));
+  }
+  /* 2) jobs 只有 createdAt（无 updatedAt）→ 时间戳兜底取 createdAt，仍能正确比较新旧 */
+  {
+    const local = [{ id: 'job_b', createdAt: T1, status: 'done' }];
+    const cloud = [{ id: 'job_b', payload: { id: 'job_b', createdAt: T2, status: 'done' }, deleted: false, updated_at: T2 }];
+    const plan = planTableMerge('jobs', local, cloud, {});
+    const pull = plan.actions.find(a => a.op === 'pull');
+    ok('[V1.24] jobs 缺 updatedAt 时以 createdAt 比新旧', !!pull && plan.summary.pulled === 1 && plan.summary.pushed === 0);
+    const merged = applyMergePlan(local, plan);
+    ok('[V1.24] jobs 拉取后落地为云端版本', merged.length === 1 && merged[0].createdAt === T2);
+  }
+  /* 3) jobs 他端新增 → 本机拉取（手机/web 互换） */
+  {
+    const plan = planTableMerge('jobs', [], [{ id: 'job_c', payload: { id: 'job_c' }, deleted: false, updated_at: T1 }], {});
+    ok('[V1.24] jobs 他端新增 → 本机拉取', plan.actions.some(a => a.op === 'pull' && a.id === 'job_c'));
+  }
+  /* 4) 种子数据完整：9 场对局 / 15 手牌 / 17 份求解结果 / 4 个标签 */
+  {
+    ok('[V1.24] 种子台账完整（9 场 / 15 手 / 17 任务 / 4 标签）',
+      LEDGER_SEED.sessions.length === 9 && LEDGER_SEED.hands.length === 15
+      && LEDGER_SEED.jobs.length === 17 && LEDGER_SEED.tags.length === 4,
+      `s=${LEDGER_SEED.sessions.length} h=${LEDGER_SEED.hands.length} j=${LEDGER_SEED.jobs.length} t=${LEDGER_SEED.tags.length}`);
+  }
+  /* 5) 种子 jobs 的 handId 全部能对上 hands —— 保证「点开手牌 → 有求解结果」 */
+  {
+    const handIds = new Set(LEDGER_SEED.hands.map(h => h.id));
+    const orphan = LEDGER_SEED.jobs.filter(j => j.handId && !handIds.has(j.handId));
+    const done = LEDGER_SEED.jobs.filter(j => j.status === 'done' && j.result);
+    ok('[V1.24] 种子求解任务全部可回溯到手牌', orphan.length === 0 && done.length === LEDGER_SEED.jobs.length,
+      `orphan=${orphan.length} done=${done.length}/${LEDGER_SEED.jobs.length}`);
+  }
+  /* 6) 种子 id 全局唯一（三表内各自唯一） */
+  {
+    const uniq = (arr) => new Set(arr.map(x => x.id)).size === arr.length;
+    ok('[V1.24] 种子 id 无重复', uniq(LEDGER_SEED.sessions) && uniq(LEDGER_SEED.hands) && uniq(LEDGER_SEED.jobs));
+  }
+  /* 7) 种子导入的三道闸门：已有标记 / 云端已有对局 → 一律不导入；否则才导入 */
+  {
+    ok('[V1.24] 云端已有 ledger_seed_v1 标记 → 不再导入', planSeedImport([], true).skip === 'already-imported');
+    ok('[V1.24] 云端已有对局 → 不混入旧台账', planSeedImport([{ id: 's1' }], false).skip === 'cloud-not-empty');
+    ok('[V1.24] 云端为空且无标记 → 执行导入', planSeedImport([], false).skip === null);
+  }
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);
 if (fail) process.exit(1);

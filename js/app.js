@@ -1,22 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.23.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.24.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.23.0';
+} from './hand.js?v=1.24.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, findCachedJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.23.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.23.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.23.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS } from './solver-core.js?v=1.23.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.23.0';
-import { rangesForDecision } from './range-by-action.js?v=1.23.0';
-import { initCloudSync, syncNow, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen } from './cloud-sync.js?v=1.23.0';
+} from './db.js?v=1.24.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.24.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.24.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS } from './solver-core.js?v=1.24.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.24.0';
+import { rangesForDecision } from './range-by-action.js?v=1.24.0';
+import { initCloudSync, syncNow, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen } from './cloud-sync.js?v=1.24.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -102,7 +102,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.23.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.24.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -113,7 +113,7 @@ class SolverQueue {
           if (item.persist) upsertJob({ id: item.jobId, progress: m.pct, progressLabel: m.label, etaMs: m.etaMs, ...conv });
           item.handlers.onProgress && item.handlers.onProgress(m.pct, m.label, m.etaMs, conv);
         } else if (m.type === 'result') {
-          if (item.persist) upsertJob({ id: item.jobId, status: 'done', progress: 1, result: m.result });
+          if (item.persist) { upsertJob({ id: item.jobId, status: 'done', progress: 1, result: m.result }); scheduleCloudPush(); }
           this.finish(item); item.handlers.onResult && item.handlers.onResult(m.result);
         } else if (m.type === 'previewResult') {
           this.finish(item); item.handlers.onPreview && item.handlers.onPreview(m.result);
@@ -132,14 +132,14 @@ class SolverQueue {
           : solveCore(item.req, (p, l, info) => { item.handlers.onProgress && item.handlers.onProgress(p, l, null, info); });
         if (item.type === 'preview') { this.finish(item); item.handlers.onPreview && item.handlers.onPreview(r); }
         else {
-          if (item.persist) upsertJob({ id: item.jobId, status: 'done', progress: 1, result: r });
+          if (item.persist) { upsertJob({ id: item.jobId, status: 'done', progress: 1, result: r }); scheduleCloudPush(); }
           this.finish(item); item.handlers.onResult && item.handlers.onResult(r);
         }
       } catch (e) { this.fail(item, e.message); }
     }, 40);
   }
   fail(item, msg) {
-    if (item.persist) upsertJob({ id: item.jobId, status: 'failed', error: msg });
+    if (item.persist) { upsertJob({ id: item.jobId, status: 'failed', error: msg }); scheduleCloudPush(); }
     this.finish(item);
     item.handlers.onError && item.handlers.onError(msg);
   }
@@ -154,7 +154,7 @@ class SolverQueue {
       const item = this.active;
       if (item.worker) { try { item.worker.terminate(); } catch (e) {} }
       this.active = null;
-      if (item.persist) upsertJob({ id: jobId, status: 'failed', error: '已取消' });
+      if (item.persist) { upsertJob({ id: jobId, status: 'failed', error: '已取消' }); scheduleCloudPush(); }
       render();
       const next = this.waiting.shift();
       if (next) setTimeout(() => this.start(next), 50);
@@ -980,7 +980,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.23.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.24.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {

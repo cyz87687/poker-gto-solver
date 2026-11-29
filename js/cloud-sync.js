@@ -11,7 +11,7 @@
  *  4. publishableKey 强制精确 Origin 匹配：域名不在白名单时直接降级本地模式并明确提示，不发请求。
  *  5. 离线/未登录时全部功能照常（本地模式），云端只是同步层。
  */
-import { state, commit } from './db.js?v=1.23.0';
+import { state, commit } from './db.js?v=1.24.0';
 
 /* publicConfig —— 来自 workbuddy_cloud_service action=activate 的返回值；
    若应用重建导致 endpoint/key 变化，需同步更新此处（并重新发布以对齐 Origin）。 */
@@ -23,10 +23,16 @@ export const CLOUD_CONFIG = {
 };
 
 const META_KEY = 'poker_cloud_sync_state_v1';
+/* V1.24：jobs 纳入同步范围。
+   此前只同步 sessions/hands，导致手牌同步到云端后点开会显示「求解任务不存在或已被清理」——
+   app.js 的 renderResult(id) 与 libOpen 都依赖 state().jobs。 */
 const TABLES = {
   sessions: { table: 'poker_sessions', idCol: 'id' },
-  hands: { table: 'poker_hands', idCol: 'id' }
+  hands: { table: 'poker_hands', idCol: 'id' },
+  jobs: { table: 'poker_jobs', idCol: 'id' }
 };
+/* 台账种子导入标记（V1.24）：云端 meta 表里的一个 key，导入过一次即写入，标记在云端 → 全设备生效 */
+const SEED_MARKER_KEY = 'ledger_seed_v1';
 
 export const cloudState = {
   sdkReady: false,     // 云端 SDK 是否加载成功
@@ -46,7 +52,7 @@ let onDataChanged = null;
 
 /* ---------------- 本地同步元数据（不进 IndexedDB，避免污染已录数据） ---------------- */
 function readSyncMeta() {
-  const empty = { seen: { sessions: {}, hands: {} }, localUpdated: { tags: null, prefs: null } };
+  const empty = { seen: { sessions: {}, hands: {}, jobs: {} }, localUpdated: { tags: null, prefs: null } };
   try {
     const raw = localStorage.getItem(META_KEY);
     const o = raw ? JSON.parse(raw) : null;
@@ -54,7 +60,8 @@ function readSyncMeta() {
     return {
       seen: {
         sessions: (o.seen && o.seen.sessions) || {},
-        hands: (o.seen && o.seen.hands) || {}
+        hands: (o.seen && o.seen.hands) || {},
+        jobs: (o.seen && o.seen.jobs) || {}
       },
       localUpdated: {
         tags: (o.localUpdated && o.localUpdated.tags) || null,
@@ -350,6 +357,81 @@ async function syncMeta() {
   return out;
 }
 
+/* ---------------- 台账种子导入（V1.24） ----------------
+ * 背景：老大此前在本地版（https://cyz87687.github.io）浏览器 IndexedDB 里手工录的台账，
+ *      与云端是两个 origin，云端拿不到。这批数据封装成 js/ledger-seed.js，
+ *      云端版首次登录时用「登录者自己的会话」推上云端。
+ *
+ * 为什么不用硬编码 owner_id：owner_id 由服务端 auth.uid() 填充，前端不传。
+ *      这样不管是谁登录，数据都落在该账号名下 —— 不存在「写错 owner 导致 RLS 看不见」的风险。
+ *
+ * 保护（与「不删数据」硬约束一致）：
+ *  1. 只有「云端该账号尚无对局」且「云端无 ledger_seed_v1 标记」时才导入 —— 一次性。
+ *  2. 导入后立刻在云端 meta 写标记；之后任何一端删除数据都不会被种子复活。
+ *  3. 云端已有对局（用户自己在云端录过）→ 一律不导入，不混入旧台账。
+ */
+export function planSeedImport(cloudSessionRows, hasMarker) {
+  if (hasMarker) return { skip: 'already-imported' };
+  if (Array.isArray(cloudSessionRows) && cloudSessionRows.length) return { skip: 'cloud-not-empty' };
+  return { skip: null };
+}
+
+async function maybeImportLedgerSeed() {
+  if (!cloudState.available || !cloudState.loggedIn) return { skipped: 'not-ready' };
+
+  let metaRows = [], sesRows = [];
+  try {
+    metaRows = await fetchCloudRows('poker_meta', 'key');
+    sesRows = await fetchCloudRows('poker_sessions', 'id');
+  } catch (e) {
+    return { skipped: 'cloud-read-failed', error: e && e.message ? e.message : String(e) };
+  }
+
+  const hasMarker = metaRows.some(r => r.key === SEED_MARKER_KEY && !r.deleted);
+  const plan = planSeedImport(sesRows, hasMarker);
+  if (plan.skip) return { skipped: plan.skip };
+
+  let seed = null;
+  try { seed = (await import('./ledger-seed.js?v=1.24.0')).LEDGER_SEED; }
+  catch (e) { return { skipped: 'seed-unavailable', error: e && e.message ? e.message : String(e) }; }
+  if (!seed || !Array.isArray(seed.sessions) || !seed.sessions.length) return { skipped: 'seed-empty' };
+
+  const counts = { sessions: 0, hands: 0, jobs: 0 };
+  const errors = [];
+  const pushAll = async (table, list, bucket) => {
+    for (const rec of (list || [])) {
+      if (!rec || !rec.id) continue;
+      const r = await writeCloudRow(table, rec.id, { payload: rec, deleted: false, updated_at: localStamp(rec) });
+      if (r.ok) counts[bucket]++;
+      else errors.push(`${table}/${rec.id}: ${r.error}`);
+    }
+  };
+  await pushAll('poker_sessions', seed.sessions, 'sessions');
+  await pushAll('poker_hands', seed.hands, 'hands');
+  await pushAll('poker_jobs', seed.jobs, 'jobs');
+
+  // 写云端标记：一次性开关，全设备共享
+  const now = new Date().toISOString();
+  const mk = { payload: { at: now, source: seed.source || 'local-indexeddb', counts }, updated_at: now };
+  let mr = await client.database.from('poker_meta').insert({ key: SEED_MARKER_KEY, ...mk }).select();
+  if (mr.error && mr.error.code === '23505') {
+    mr = await client.database.from('poker_meta').update(mk).eq('key', SEED_MARKER_KEY).select();
+  }
+  if (mr.error) errors.push(`meta/${SEED_MARKER_KEY}: ${mr.error.message}`);
+
+  // 落地到本地（按 id 去重，不覆盖已有本地记录）
+  commit(s => {
+    const add = (key, list) => {
+      const ids = new Set(s[key].map(x => x.id));
+      for (const it of (list || [])) if (it && it.id && !ids.has(it.id)) { s[key].push(it); ids.add(it.id); }
+    };
+    add('sessions', seed.sessions); add('hands', seed.hands); add('jobs', seed.jobs);
+    for (const t of (seed.tags || [])) if (!s.tags.includes(t)) s.tags.push(t);
+  });
+
+  return { imported: true, counts, errors };
+}
+
 /* ---------------- 对外主入口 ---------------- */
 export async function syncNow(opts = {}) {
   if (!cloudState.available) return { error: cloudState.lastError || '云端同步不可用（当前域名或 SDK 未就绪）' };
@@ -367,25 +449,32 @@ export async function syncNow(opts = {}) {
     }
     cloudState.user = session.user || null;
 
+    const seedRes = await maybeImportLedgerSeed();
+
     const ses = await syncTable('sessions', state().sessions);
     const han = await syncTable('hands', state().hands);
+    const job = await syncTable('jobs', state().jobs);
     const met = await syncMeta();
 
     commit(s => {
       s.sessions = ses.items;
       s.hands = han.items;
+      // jobs 不在此处截断：db.js 的 40 条上限是「新建任务时」的存储约束，
+      // 同步层必须忠实反映云端，否则两台设备看到的任务数会不一致。
+      s.jobs = job.items;
       if (met.tags && Array.isArray(met.tags)) s.tags = met.tags;
       if (met.prefs && met.prefs.currency) s.settings.currency = met.prefs.currency;
     });
 
     const summary = {
       at: new Date().toISOString(),
-      sessions: ses, hands: han, meta: met,
-      changed: ses.pulled + ses.pushed + ses.removed + han.pulled + han.pushed + han.removed + met.pushed + met.pulled
+      sessions: ses, hands: han, jobs: job, meta: met, seed: seedRes,
+      changed: ses.pulled + ses.pushed + ses.removed + han.pulled + han.pushed + han.removed
+        + job.pulled + job.pushed + job.removed + met.pushed + met.pulled
     };
     cloudState.lastSyncAt = summary.at;
     cloudState.lastSummary = summary;
-    const errs = [...(ses.errors || []), ...(han.errors || []), ...(met.errors || [])];
+    const errs = [...(ses.errors || []), ...(han.errors || []), ...(job.errors || []), ...(met.errors || []), ...(seedRes.errors || [])];
     if (errs.length) cloudState.lastError = `部分记录同步失败：${errs.slice(0, 3).join('；')}`;
 
     if (summary.changed > 0 && onDataChanged) {
@@ -421,6 +510,6 @@ export function cloudStatus() {
  *  清空后下一轮同步不会把云端记录误判为「本地已删除」而写墓碑，云端数据保持原样。 */
 export function resetCloudSyncSeen() {
   const meta = readSyncMeta();
-  meta.seen = { sessions: {}, hands: {} };
+  meta.seen = { sessions: {}, hands: {}, jobs: {} };
   writeSyncMeta(meta);
 }
