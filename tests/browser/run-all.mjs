@@ -18,6 +18,10 @@ for (const f of files) {
   });
   if (code !== 0) failed++;
   total++;
+  // 脚本间的短冷却：让上一个 headless Chrome 的子进程完全退出、CPU 回落。
+  // 实时预览依赖 Worker 在限时内完成 CFR 求解；连续启停多个 Chrome 时若不做隔离，
+  // 后启动的脚本会因 CPU 争抢出现「实时预览未完成」的偶发失败（单独跑均通过）。
+  await new Promise(res => setTimeout(res, 1500));
 }
 console.log(`\n浏览器回归：${total - failed}/${total} 个脚本通过`);
 if (failed) process.exitCode = 1;

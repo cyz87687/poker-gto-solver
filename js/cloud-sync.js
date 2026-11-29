@@ -11,7 +11,7 @@
  *  4. publishableKey 强制精确 Origin 匹配：域名不在白名单时直接降级本地模式并明确提示，不发请求。
  *  5. 离线/未登录时全部功能照常（本地模式），云端只是同步层。
  */
-import { state, commit } from './db.js?v=1.24.0';
+import { state, commit } from './db.js?v=1.24.1';
 
 /* publicConfig —— 来自 workbuddy_cloud_service action=activate 的返回值；
    若应用重建导致 endpoint/key 变化，需同步更新此处（并重新发布以对齐 Origin）。 */
@@ -376,6 +376,53 @@ export function planSeedImport(cloudSessionRows, hasMarker) {
   return { skip: null };
 }
 
+/* V1.24.1：台账种子 = 本地数据，必须先无条件落地到本地，让数据「立刻可见」。
+ * 旧版把种子注入绑在 OAuth 登录成功后，一旦授权回调没落地 session，台账就永远不出现。
+ * 现在拆成两步：
+ *   ① ensureLocalSeed() —— 启动时无条件把种子灌入本地（仅当本地三表全空且无本地标记），
+ *      不依赖登录 / 云端 / 域名白名单；数据立刻可见。
+ *   ② maybeImportLedgerSeed() —— 登录成功后把「本地已有的种子」推上云端，owner_id 由
+ *      服务端按登录者 auth.uid() 自动填，绝不用内置管理员 uid（RLS 会隔离，写了也看不到）。
+ */
+/* 纯判定：是否注入本地种子。抽出来便于单测，且与 DOM 解耦。
+ * marker 存在 → 跳过（避免重复注入 / 用户清空后复活）；
+ * 本地三表任一非空 → 跳过（绝不覆盖老大已录数据）。 */
+export function planLocalSeed(localState, marker) {
+  if (marker) return { apply: false, skip: 'already-applied' };
+  const s = localState || {};
+  if ((s.sessions && s.sessions.length) || (s.hands && s.hands.length) || (s.jobs && s.jobs.length)) {
+    return { apply: false, skip: 'local-not-empty' };
+  }
+  return { apply: true, skip: null };
+}
+
+export async function ensureLocalSeed() {
+  const KEY = 'poker_ledger_seed_local_v1';
+  try {
+    const decision = planLocalSeed(state(), localStorage.getItem(KEY));
+    if (!decision.apply) {
+      if (decision.skip === 'local-not-empty') localStorage.setItem(KEY, 'skipped-nonempty');
+      return { skipped: decision.skip };
+    }
+    // 动态导入种子模块（276KB），仅在本地为空时加载，不影响正常用户的首屏
+    let seed;
+    try { seed = (await import('./ledger-seed.js?v=1.24.1')).LEDGER_SEED; }
+    catch (e) { return { skipped: 'seed-unavailable', error: e && e.message ? e.message : String(e) }; }
+    if (!seed || !Array.isArray(seed.sessions) || !seed.sessions.length) return { skipped: 'seed-empty' };
+    commit(st => {
+      st.sessions = seed.sessions.slice();
+      st.hands = seed.hands.slice();
+      st.jobs = seed.jobs.slice();
+      st.tags = Array.from(new Set([...(st.tags || []), ...(seed.tags || [])]));
+      if (seed.settings && seed.settings.currency) st.settings.currency = seed.settings.currency;
+    });
+    localStorage.setItem(KEY, 'applied');
+    return { imported: true, counts: { sessions: seed.sessions.length, hands: seed.hands.length, jobs: seed.jobs.length } };
+  } catch (e) {
+    return { skipped: 'error', error: e && e.message ? e.message : String(e) };
+  }
+}
+
 async function maybeImportLedgerSeed() {
   if (!cloudState.available || !cloudState.loggedIn) return { skipped: 'not-ready' };
 
@@ -391,11 +438,9 @@ async function maybeImportLedgerSeed() {
   const plan = planSeedImport(sesRows, hasMarker);
   if (plan.skip) return { skipped: plan.skip };
 
-  let seed = null;
-  try { seed = (await import('./ledger-seed.js?v=1.24.0')).LEDGER_SEED; }
-  catch (e) { return { skipped: 'seed-unavailable', error: e && e.message ? e.message : String(e) }; }
-  if (!seed || !Array.isArray(seed.sessions) || !seed.sessions.length) return { skipped: 'seed-empty' };
-
+  // 推的是「本地已有」的台账（ensureLocalSeed 已在启动时注入），而非重新 import 静态种子
+  const s = state();
+  const lists = { sessions: s.sessions, hands: s.hands, jobs: s.jobs };
   const counts = { sessions: 0, hands: 0, jobs: 0 };
   const errors = [];
   const pushAll = async (table, list, bucket) => {
@@ -406,28 +451,18 @@ async function maybeImportLedgerSeed() {
       else errors.push(`${table}/${rec.id}: ${r.error}`);
     }
   };
-  await pushAll('poker_sessions', seed.sessions, 'sessions');
-  await pushAll('poker_hands', seed.hands, 'hands');
-  await pushAll('poker_jobs', seed.jobs, 'jobs');
+  await pushAll('poker_sessions', lists.sessions, 'sessions');
+  await pushAll('poker_hands', lists.hands, 'hands');
+  await pushAll('poker_jobs', lists.jobs, 'jobs');
 
   // 写云端标记：一次性开关，全设备共享
   const now = new Date().toISOString();
-  const mk = { payload: { at: now, source: seed.source || 'local-indexeddb', counts }, updated_at: now };
+  const mk = { payload: { at: now, source: 'local-indexeddb', counts }, updated_at: now };
   let mr = await client.database.from('poker_meta').insert({ key: SEED_MARKER_KEY, ...mk }).select();
   if (mr.error && mr.error.code === '23505') {
     mr = await client.database.from('poker_meta').update(mk).eq('key', SEED_MARKER_KEY).select();
   }
   if (mr.error) errors.push(`meta/${SEED_MARKER_KEY}: ${mr.error.message}`);
-
-  // 落地到本地（按 id 去重，不覆盖已有本地记录）
-  commit(s => {
-    const add = (key, list) => {
-      const ids = new Set(s[key].map(x => x.id));
-      for (const it of (list || [])) if (it && it.id && !ids.has(it.id)) { s[key].push(it); ids.add(it.id); }
-    };
-    add('sessions', seed.sessions); add('hands', seed.hands); add('jobs', seed.jobs);
-    for (const t of (seed.tags || [])) if (!s.tags.includes(t)) s.tags.push(t);
-  });
 
   return { imported: true, counts, errors };
 }

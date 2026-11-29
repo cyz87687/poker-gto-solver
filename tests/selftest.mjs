@@ -1504,6 +1504,20 @@ console.log('\n[V1.23] 云端同步合并算法（统计面板手机/网页同�
   }
 }
 
+console.log('\n[V1.24.1] 台账种子启动即落地本地（不依赖登录）+ 云端按登录者 uid 推送');
+{
+  const { planLocalSeed } = await import('../js/cloud-sync.js');
+  /* 1) 本地三表全空 + 无标记 → 立即注入（数据立刻可见，不等登录） */
+  ok('[V1.24.1] 本地空且无标记 → 注入种子', planLocalSeed({ sessions: [], hands: [], jobs: [] }, null).apply === true);
+  /* 2) 本地已有对局 → 跳过，绝不覆盖老大已录数据 */
+  ok('[V1.24.1] 本地已有对局 → 跳过注入', planLocalSeed({ sessions: [{ id: 's' }], hands: [], jobs: [] }, null).skip === 'local-not-empty');
+  /* 3) 本地已有手牌/任务 → 同样跳过 */
+  ok('[V1.24.1] 本地已有手牌 → 跳过注入', planLocalSeed({ sessions: [], hands: [{ id: 'h' }], jobs: [] }, null).skip === 'local-not-empty');
+  ok('[V1.24.1] 本地已有任务 → 跳过注入', planLocalSeed({ sessions: [], hands: [], jobs: [{ id: 'j' }] }, null).skip === 'local-not-empty');
+  /* 4) 已有标记 → 跳过（防重复 / 防用户清空后复活） */
+  ok('[V1.24.1] 已有本地标记 → 不再注入', planLocalSeed({ sessions: [], hands: [], jobs: [] }, 'applied').skip === 'already-applied');
+}
+
 console.log('\n[V1.24] 台账迁移云端：jobs 纳入同步 + 种子导入');
 {
   const { planTableMerge, applyMergePlan, planSeedImport } = await import('../js/cloud-sync.js');
