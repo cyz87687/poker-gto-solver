@@ -1,22 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.24.1';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.25.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.24.1';
+} from './hand.js?v=1.25.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, findCachedJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.24.1';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.24.1';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.24.1';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS } from './solver-core.js?v=1.24.1';
-import { solverSizeOptions } from './ui-sizes.js?v=1.24.1';
-import { rangesForDecision } from './range-by-action.js?v=1.24.1';
-import { initCloudSync, syncNow, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.24.1';
+} from './db.js?v=1.25.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.25.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.25.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS } from './solver-core.js?v=1.25.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.25.0';
+import { rangesForDecision } from './range-by-action.js?v=1.25.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.25.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -102,7 +102,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.24.1', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.25.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -980,7 +980,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.24.1', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.25.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -1620,7 +1620,8 @@ function cloudPanelHtml() {
   let body = '';
   if (!st.originOk) {
     badge = '<span class="cloud-badge off">本地模式</span>';
-    body = `<div class="notice info">当前访问域名 <span class="mono">${esc(st.origin)}</span> 不在云端白名单内，云端同步不可用。<br>云端版地址：<span class="mono">${esc(st.allowedOrigin)}</span><br><span class="tiny muted">云端密钥按域名精确授权，换域名后需重新发布；GitHub Pages 域名下自动保持本地模式。</span></div>`;
+    body = `<div class="notice info">当前访问域名 <span class="mono">${esc(st.origin)}</span> 不在云端白名单内，云端同步不可用。<br>云端版地址：<span class="mono">${esc(st.allowedOrigin)}</span><br><span class="tiny muted">云端密钥按域名精确授权，换域名后需重新发布；GitHub Pages 域名下自动保持本地模式。</span></div>
+      <div class="row" style="margin-top:8px"><button class="btn" disabled title="当前域名不支持云端同步">同步到云端</button></div>`;
   } else if (!st.sdkReady) {
     badge = '<span class="cloud-badge off">本地模式</span>';
     body = `<div class="notice info">云端 SDK 未加载（离线或 CDN 不可达）。当前所有数据仍保存在本机浏览器，功能不受影响；联网后刷新页面即可启用云端同步。</div>`;
@@ -1634,10 +1635,12 @@ function cloudPanelHtml() {
       ? `上次同步：${sum.sessions.pushed} 推 / ${sum.sessions.pulled} 拉（对局）· ${sum.hands.pushed} 推 / ${sum.hands.pulled} 拉（手牌）`
       : '尚未同步';
     badge = '<span class="cloud-badge on">已连接</span>';
+    const up = sum && sum.uploaded ? ` · 本次上传 对局${sum.uploaded.sessions}/手牌${sum.uploaded.hands}/任务${sum.uploaded.jobs}` : '';
     body = `<div class="small muted" style="margin-bottom:8px">已登录：<b>${esc(st.name || 'WorkBuddy 用户')}</b> · 数据源：云端（手机与网页同源）</div>
-      <div class="row"><button class="btn primary" data-act="cloudSync" ${st.busy ? 'disabled' : ''}>${st.busy ? '同步中…' : '立即同步'}</button>
+      <div class="row"><button class="btn primary" data-act="cloudSyncToCloud" ${st.busy ? 'disabled' : ''}>${st.busy ? '同步中…' : '同步到云端'}</button>
+        <button class="btn" data-act="cloudSync" ${st.busy ? 'disabled' : ''}>立即同步</button>
         <button class="btn" data-act="cloudLogout">退出登录</button></div>
-      <div class="tiny muted" style="margin-top:8px">${esc(detail)}${st.lastSyncAt ? ' · 最近同步 ' + esc(String(st.lastSyncAt).replace('T', ' ').slice(0, 19)) : ''}</div>
+      <div class="tiny muted" style="margin-top:8px">「同步到云端」= 先上传本地，再从云端拉取最新并刷新页面。${esc(detail)}${up}${st.lastSyncAt ? ' · 最近同步 ' + esc(String(st.lastSyncAt).replace('T', ' ').slice(0, 19)) : ''}</div>
       ${st.lastError ? `<div class="tiny" style="color:var(--down,#c0392b);margin-top:4px">${esc(st.lastError)}</div>` : ''}`;
   }
   return `<div class="card" id="cloudPanel"><div class="card-title"><h2>云端同步</h2>${badge}</div>${body}</div>`;
@@ -2318,6 +2321,15 @@ async function handleAct(act, ds, ev) {
       toast(`同步完成：对局 ${sum.sessions.pushed} 推 / ${sum.sessions.pulled} 拉 · 手牌 ${sum.hands.pushed} 推 / ${sum.hands.pulled} 拉`);
       render(); break;
     }
+    case 'cloudSyncToCloud': {
+      toast('正在同步：先上传本地，再拉取云端…');
+      const r = await syncToCloud();
+      if (r && r.error) { toast('同步失败：' + r.error); render(); break; }
+      const sum = r.summary;
+      const u = sum.uploaded;
+      toast(`已同步：上传 对局${u.sessions}/手牌${u.hands}/任务${u.jobs} · 拉取 对局${sum.sessions.pulled}/手牌${sum.hands.pulled}/任务${sum.jobs.pulled} · 页面已刷新`);
+      render(); break;
+    }
     case 'clearAll': confirmDialog('清理全部本地数据', '此操作不可撤销：将删除全部对局、手牌、求解结果与设置。建议先导出 JSON 备份。若已开启云端同步，云端数据不会被删除，下次同步会重新拉回。', () => {
       commit(s => { const d = defaultState(); Object.keys(s).forEach(k => delete s[k]); Object.assign(s, d); });
       resetCloudSyncSeen();
@@ -2353,9 +2365,9 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.24.1 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.25.0 · 翻前 / 翻后';
   render();
-  // V1.24.1：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
+  // V1.25.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。
   // 关键：seed 模块 276KB 动态 import 不能阻塞首屏 render —— 否则「新建复盘」向导的初始化
   // 会被推迟到 import 完成，测试/用户在此窗口内的操作会丢失。故放在 render 之后异步执行；

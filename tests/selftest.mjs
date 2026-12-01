@@ -1575,5 +1575,55 @@ console.log('\n[V1.24] 台账迁移云端：jobs 纳入同步 + 种子导入');
   }
 }
 
+console.log('\n[V1.25] 显式「同步到云端」：先上传 → 后拉取 → 刷新');
+{
+  const { planUploadPhase } = await import('../js/cloud-sync.js');
+  const T0 = '2026-12-01T00:00:00.000Z';
+  const T1 = '2026-12-01T01:00:00.000Z';
+  const T2 = '2026-12-01T02:00:00.000Z';
+  const rec = (id, updatedAt, extra = {}) => ({ id, updatedAt, ...extra });
+  const row = (id, updated_at, payload, deleted = false) => ({ id, payload, deleted, updated_at });
+
+  /* 1) 上传阶段：本地新增 → push（第一阶段就把本地数据送上云） */
+  {
+    const acts = planUploadPhase('sessions', [rec('s1', T1)], [], {});
+    ok('[V1.25] 上传阶段：本地新增 → push', acts.length === 1 && acts[0].op === 'push' && acts[0].id === 's1',
+      'ops=' + acts.map(a => a.op).join(','));
+  }
+  /* 2) 上传阶段核心保护：云端较新 → 不上传，绝不覆盖云端新数据 */
+  {
+    const acts = planUploadPhase('sessions', [rec('s1', T0, { name: '旧' })], [row('s1', T1, { id: 's1', name: '新' })], {});
+    ok('[V1.25] 上传阶段：云端较新 → 不覆盖（无 push）', acts.length === 0,
+      'ops=' + acts.map(a => a.op).join(','));
+  }
+  /* 3) 上传阶段：本地较新 → push 覆盖云端旧数据（网页端更新上云） */
+  {
+    const acts = planUploadPhase('hands', [rec('h1', T2, { note: '本地新' })], [row('h1', T1, { id: 'h1', note: '云端旧' })], {});
+    const p = acts.find(a => a.op === 'push');
+    ok('[V1.25] 上传阶段：本地较新 → push 且载荷为本地版', !!p && p.payload.note === '本地新',
+      p ? p.payload.note : 'none');
+  }
+  /* 4) 上传阶段只产出 push/tombstone，绝不产生 pull/remove（严格单向，拉取留给第二阶段） */
+  {
+    // j1 本地较新 → push；j2 本地新增 → push；j5 云端有但本地已删且 seen 记录过 → tombstone
+    const acts = planUploadPhase('jobs',
+      [rec('j1', T2), rec('j2', T1)],
+      [row('j1', T1, { id: 'j1' }), row('j5', T1, { id: 'j5' })],
+      { j5: true });
+    const ops = acts.map(a => a.op);
+    ok('[V1.25] 上传阶段无 pull/remove（拉取只在第二阶段）',
+      acts.length > 0 && ops.every(o => o === 'push' || o === 'tombstone'),
+      'ops=' + ops.join(','));
+    ok('[V1.25] 上传阶段：本地删除写入墓碑', acts.some(a => a.op === 'tombstone' && a.id === 'j5'),
+      'ops=' + ops.join(','));
+  }
+  /* 5) 上传阶段：云端新增且本机未见 → 不上传（等第二阶段拉取，不误写墓碑） */
+  {
+    const acts = planUploadPhase('sessions', [], [row('s9', T1, { id: 's9' })], {});
+    ok('[V1.25] 上传阶段：他端新增不误写墓碑', acts.length === 0,
+      'ops=' + acts.map(a => a.op).join(','));
+  }
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);
 if (fail) process.exit(1);

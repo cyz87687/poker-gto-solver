@@ -11,7 +11,7 @@
  *  4. publishableKey 强制精确 Origin 匹配：域名不在白名单时直接降级本地模式并明确提示，不发请求。
  *  5. 离线/未登录时全部功能照常（本地模式），云端只是同步层。
  */
-import { state, commit } from './db.js?v=1.24.1';
+import { state, commit } from './db.js?v=1.25.0';
 
 /* publicConfig —— 来自 workbuddy_cloud_service action=activate 的返回值；
    若应用重建导致 endpoint/key 变化，需同步更新此处（并重新发布以对齐 Origin）。 */
@@ -376,7 +376,7 @@ export function planSeedImport(cloudSessionRows, hasMarker) {
   return { skip: null };
 }
 
-/* V1.24.1：台账种子 = 本地数据，必须先无条件落地到本地，让数据「立刻可见」。
+/* V1.25.0：台账种子 = 本地数据，必须先无条件落地到本地，让数据「立刻可见」。
  * 旧版把种子注入绑在 OAuth 登录成功后，一旦授权回调没落地 session，台账就永远不出现。
  * 现在拆成两步：
  *   ① ensureLocalSeed() —— 启动时无条件把种子灌入本地（仅当本地三表全空且无本地标记），
@@ -406,7 +406,7 @@ export async function ensureLocalSeed() {
     }
     // 动态导入种子模块（276KB），仅在本地为空时加载，不影响正常用户的首屏
     let seed;
-    try { seed = (await import('./ledger-seed.js?v=1.24.1')).LEDGER_SEED; }
+    try { seed = (await import('./ledger-seed.js?v=1.25.0')).LEDGER_SEED; }
     catch (e) { return { skipped: 'seed-unavailable', error: e && e.message ? e.message : String(e) }; }
     if (!seed || !Array.isArray(seed.sessions) || !seed.sessions.length) return { skipped: 'seed-empty' };
     commit(st => {
@@ -513,6 +513,98 @@ export async function syncNow(opts = {}) {
     if (errs.length) cloudState.lastError = `部分记录同步失败：${errs.slice(0, 3).join('；')}`;
 
     if (summary.changed > 0 && onDataChanged) {
+      try { onDataChanged(summary); } catch (e) { /* 渲染失败不影响同步结果 */ }
+    }
+    return { ok: true, summary };
+  } catch (e) {
+    cloudState.lastError = e && e.message ? e.message : String(e);
+    return { error: cloudState.lastError };
+  } finally {
+    cloudState.busy = false;
+  }
+}
+
+/* ---------------- V1.25：显式「同步到云端」按钮（先上传 → 后拉取 → 刷新） ----------------
+ * 与 syncNow 的区别：syncNow 是单次合并（内部已含 push + pull，供自动同步使用）；
+ * syncToCloud 把「上传本地」与「拉取云端并刷新」拆成两个显式阶段，供用户手动触发，
+ * 确保本地数据先完整上云，再把云端最新（含他端更新）拉回本地并刷新页面展示。
+ *
+ * 数据保护（与「不删数据」硬约束一致）：
+ *  · 阶段1 只执行 push / tombstone，且 push 仍走 planTableMerge 的「按 updatedAt 取新」——
+ *    云端较新的记录不会被本地旧数据覆盖；本地删除以墓碑形式写入，云端不硬删。
+ *  · 阶段2 复用 syncTable / syncMeta 的合并落地，云端墓碑才移除本地副本。
+ *  · 全程前端不传 owner_id，RLS 仍 owner-only。
+ */
+/** 纯函数：上传阶段只生成 push / tombstone 动作；便于单测验证「不覆盖云端较新数据、不拉取」。 */
+export function planUploadPhase(kind, localList, cloudRows, seen) {
+  const { actions } = planTableMerge(kind, localList, cloudRows, seen);
+  return actions.filter(a => a.op === 'push' || a.op === 'tombstone');
+}
+
+export async function syncToCloud(opts = {}) {
+  if (!cloudState.available) return { error: cloudState.lastError || '云端同步不可用（当前域名或 SDK 未就绪）' };
+  if (!cloudState.loggedIn) return { error: '尚未登录 WorkBuddy 账号' };
+  if (cloudState.busy) return { error: '同步进行中，请稍候' };
+
+  cloudState.busy = true;
+  cloudState.lastError = '';
+  try {
+    const { data: session, error: sErr } = await client.auth.getSession();
+    if (sErr || !session) {
+      cloudState.loggedIn = false;
+      cloudState.user = null;
+      return { error: '登录状态已失效，请重新登录' };
+    }
+    cloudState.user = session.user || null;
+
+    /* ---- 阶段 1：上传本地 → 云端（只 push / tombstone，不落地 pull） ---- */
+    const uploaded = { sessions: 0, hands: 0, jobs: 0, errors: [] };
+    for (const kind of ['sessions', 'hands', 'jobs']) {
+      const { table, idCol } = TABLES[kind];
+      const localList = (state()[kind] || []).slice();
+      try {
+        const rows = await fetchCloudRows(table, idCol);
+        const meta = readSyncMeta();
+        const actions = planUploadPhase(kind, localList, rows, meta.seen[kind]);
+        for (const a of actions) {
+          const r = await writeCloudRow(table, a.id, {
+            payload: a.payload, deleted: a.op === 'tombstone', updated_at: a.updated_at
+          });
+          if (r.ok) uploaded[kind]++; else uploaded.errors.push(`${kind}/${a.id}: ${r.error}`);
+        }
+      } catch (e) {
+        uploaded.errors.push(`${kind}: ${e && e.message ? e.message : String(e)}`);
+      }
+    }
+
+    /* ---- 阶段 2：从云端拉取最新 → 落地本地（含他端更新与墓碑）---- */
+    const ses = await syncTable('sessions', state().sessions);
+    const han = await syncTable('hands', state().hands);
+    const job = await syncTable('jobs', state().jobs);
+    const met = await syncMeta();
+
+    commit(s => {
+      s.sessions = ses.items;
+      s.hands = han.items;
+      s.jobs = job.items;
+      if (met.tags && Array.isArray(met.tags)) s.tags = met.tags;
+      if (met.prefs && met.prefs.currency) s.settings.currency = met.prefs.currency;
+    });
+
+    const summary = {
+      at: new Date().toISOString(), mode: 'upload-then-pull',
+      uploaded,
+      sessions: ses, hands: han, jobs: job, meta: met,
+      changed: ses.pulled + ses.pushed + ses.removed + han.pulled + han.pushed + han.removed
+        + job.pulled + job.pushed + job.removed + met.pushed + met.pulled
+    };
+    cloudState.lastSyncAt = summary.at;
+    cloudState.lastSummary = summary;
+    const errs = [...uploaded.errors, ...(ses.errors || []), ...(han.errors || []), ...(job.errors || []), ...(met.errors || [])];
+    if (errs.length) cloudState.lastError = `部分记录同步失败：${errs.slice(0, 3).join('；')}`;
+
+    /* ---- 阶段 3：刷新页面展示（本地数据和 UI 均已是云端最新）---- */
+    if (opts.silent !== true && onDataChanged) {
       try { onDataChanged(summary); } catch (e) { /* 渲染失败不影响同步结果 */ }
     }
     return { ok: true, summary };
