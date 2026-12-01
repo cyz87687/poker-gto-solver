@@ -9,7 +9,7 @@ import {
   postflopOrder, firstToActPostflop, heroIsOOP, solveReadiness,
   stageFromBoard, stageBoardCount, actionFlow
 } from '../js/hand.js';
-import { solveCore, previewCore, ARCHETYPE_PARAMS, resolveConvergence, CONVERGENCE_TARGETS } from '../js/solver-core.js';
+import { solveCore, previewCore, ARCHETYPE_PARAMS, resolveConvergence, CONVERGENCE_TARGETS, STOP_LIMITS } from '../js/solver-core.js';
 import {
   rangeConditionParams, GTO_RANGE_CONDITION, foldToRaiseByStreet, streetAdjustedRangeCondition
 } from '../js/archetypes.js';
@@ -692,14 +692,18 @@ console.log('\n[15] V1.13 审查缺陷修复（手牌条件频率 / 画像范围
   ok('盲注计入总投入且底池自洽', near(sBlind.totalInvest.hero, 1) && near(sBlind.totalInvest.villain, 0.5) && near(sBlind.pot, 1.5), JSON.stringify(sBlind.totalInvest));
 }
 
-console.log('\n[16] V1.14 收敛停止指标（NashConv，而非固定迭代次数）');
+console.log('\n[16] V1.27 停止条件三选一（1000 万次 / <1 mbb / >5 秒，先到先停）');
 {
-  ok('三档目标与预算齐备', CONVERGENCE_TARGETS.teaching.targetMbb === 50 && CONVERGENCE_TARGETS.daily.targetMbb === 1
-    && CONVERGENCE_TARGETS.fine.targetMbb === 0.5 && CONVERGENCE_TARGETS.daily.maxIterations === 500000);
-  ok('默认档为日常可靠 <1 mbb', resolveConvergence({}).quality === 'daily' && resolveConvergence({}).targetMbb === 1);
-  ok('显式 targetMbb 覆盖档位目标', resolveConvergence({ quality: 'teaching', targetMbb: 200 }).targetMbb === 200);
-  const rc = resolveConvergence({ quality: 'teaching', iterations: 15000 });
-  ok('显式 iterations 只收紧预算、不改目标', rc.maxIterations === 15000 && rc.targetMbb === 50);
+  ok('统一上限为 1000 万次 / 1 mbb / 5 秒', STOP_LIMITS.maxIterations === 10000000
+    && STOP_LIMITS.targetMbb === 1 && STOP_LIMITS.maxDurationMs === 5000);
+  ok('三档停止条件完全一致（档位只作复盘用途标签）',
+    ['teaching', 'daily', 'fine'].every(k => CONVERGENCE_TARGETS[k].targetMbb === 1
+      && CONVERGENCE_TARGETS[k].maxIterations === 10000000 && CONVERGENCE_TARGETS[k].maxDurationMs === 5000));
+  ok('默认档继承统一上限', resolveConvergence({}).quality === 'daily'
+    && resolveConvergence({}).targetMbb === 1 && resolveConvergence({}).maxIterations === 10000000);
+  const rcTight = resolveConvergence({ quality: 'teaching', iterations: 15000, maxDurationMs: 80, targetMbb: 200 });
+  ok('显式预算仅供预览/测试收紧，目标恒为 1 mbb',
+    rcTight.maxIterations === 15000 && rcTight.maxDurationMs === 80 && rcTight.targetMbb === 1);
 
   const h = parseHH(HH_EXAMPLE).hand, idx = heroDecisionIndices(h)[0], st = deriveState(h, idx);
   const req = {
@@ -710,19 +714,25 @@ console.log('\n[16] V1.14 收敛停止指标（NashConv，而非固定迭代次�
   };
   const infos = [];
   const rT = solveCore({ ...req, quality: 'teaching' }, (p, l, info) => { if (info) infos.push(info); });
-  ok('教学档达到 <50 mbb 后提前停止', rT.converged === true && rT.exploitabilityMbb <= 50 && rT.iterations < rT.maxIterations,
-    rT.exploitabilityMbb + ' mbb @ ' + rT.iterations + '/' + rT.maxIterations);
-  ok('停止判据是可剥削度而非固定迭代', rT.iterations !== 20000 && rT.targetMbb === 50);
-  ok('进度回调携带可剥削度与目标', infos.length > 0 && infos[infos.length - 1].exploitabilityMbb === rT.exploitabilityMbb && infos[infos.length - 1].targetMbb === 50);
-  ok('结果含收敛档位与迭代预算', rT.quality === 'teaching' && rT.maxIterations === 20000 && Number.isFinite(rT.exploitabilityMbb));
+  ok('求解结果标注有效停止原因', ['nash', 'iterations', 'time'].includes(rT.stopReason),
+    rT.stopReason + ' @ ' + rT.iterations + '/' + rT.maxIterations);
+  ok('迭代执行量不越过 1000 万上限', rT.iterations > 0 && rT.iterations <= STOP_LIMITS.maxIterations);
+  ok('converged 只在 NashConv 达标时为真（不伪造收敛）',
+    !rT.converged || (rT.exploitabilityMbb > 0 && rT.exploitabilityMbb <= 1));
+  ok('进度回调携带统一目标 1 mbb', infos.length > 0 && infos[infos.length - 1].targetMbb === 1);
+  ok('结果含收敛档位与统一预算', rT.quality === 'teaching' && rT.maxIterations === 10000000 && Number.isFinite(rT.exploitabilityMbb));
 
-  const rEarly = solveCore({ ...req, quality: 'daily', targetMbb: 200, iterations: 20000 });
-  ok('放宽目标后更早停止', rEarly.converged && rEarly.iterations < rT.iterations, rEarly.iterations + ' < ' + rT.iterations);
-  const rUnmet = solveCore({ ...req, quality: 'daily', targetMbb: 1, iterations: 8000 });
-  ok('未达标时如实标记、不伪造收敛', rUnmet.converged === false && rUnmet.exploitabilityMbb > 1, rUnmet.exploitabilityMbb + ' mbb');
+  // 时长分支：给极大迭代预算 + 极小时间上限，确保先由时长触发
+  const rTime = solveCore({ ...req, iterations: 100000000, maxDurationMs: 60 });
+  ok('迭代时长超过上限即停止', rTime.stopReason === 'time' && rTime.iterations < 100000000,
+    rTime.stopReason + ' @ ' + rTime.iterations + ' / ' + rTime.durationMs + 'ms');
+  // 迭代上限分支：显式极小预算且不可能达标
+  const rIter = solveCore({ ...req, iterations: 300 });
+  ok('迭代次数达到上限即停止', rIter.stopReason === 'iterations' && rIter.iterations === 300,
+    rIter.stopReason + ' @ ' + rIter.iterations);
   const rExp = solveCore({ ...req, quality: 'teaching', mode: 'exploit', archetype: 'lag', intensity: 1 });
-  ok('剥削模式保留 GTO 基线可剥削度并标注口径', rExp.exploitabilityMbb != null && rExp.nashConvScope === 'gto-reference' && rExp.targetMbb === 50);
-  ok('收敛档位纳入求解缓存键', jobCacheKey(h, { quality: 'teaching', decisionIndex: idx }) !== jobCacheKey(h, { quality: 'daily', decisionIndex: idx }));
+  ok('剥削模式保留 GTO 基线可剥削度并标注口径', rExp.exploitabilityMbb != null && rExp.nashConvScope === 'gto-reference' && rExp.targetMbb === 1);
+  ok('档位纳入求解元数据键', jobCacheKey(h, { quality: 'teaching', decisionIndex: idx }) !== jobCacheKey(h, { quality: 'daily', decisionIndex: idx }));
 }
 
 console.log('\n[16] V1.15 对手范围绝对宽度口径（位置对 × 风格 × 结构修正）');
@@ -1676,6 +1686,13 @@ River: [As5c7s3sKd]  BB bet 18.8`;
   ok('[V1.26] 对手响应概率和 foldP+callP+rrP ≈ 1（弃牌率无重复计数）',
     c26 && c26.evParts && near(c26.evParts.foldP + c26.evParts.callP + c26.evParts.rrP, 1, 0.02),
     c26 && c26.evParts ? `${c26.evParts.foldP}+${c26.evParts.callP}+${c26.evParts.rrP}` : '');
+}
+
+console.log('\n[V1.27] 解算不再读取历史缓存结果');
+{
+  const dbMod = await import('../js/db.js');
+  ok('[V1.27] db 模块不再导出 findCachedJob（缓存读取路径已移除）', dbMod.findCachedJob === undefined);
+  ok('[V1.27] jobCacheKey 仅保留为 job 元数据键', typeof dbMod.jobCacheKey === 'function');
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);

@@ -1,22 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.26.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.27.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.26.0';
+} from './hand.js?v=1.27.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
-  bindHand, upsertJob, findCachedJob, jobCacheKey, escapeHtml,
+  bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.26.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.26.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.26.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS } from './solver-core.js?v=1.26.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.26.0';
-import { rangesForDecision } from './range-by-action.js?v=1.26.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.26.0';
+} from './db.js?v=1.27.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.27.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.27.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.27.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.27.0';
+import { rangesForDecision } from './range-by-action.js?v=1.27.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.27.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -102,7 +102,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.26.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.27.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -233,9 +233,9 @@ function submitSolve(h, decisionIndex) {
   scheduleCloudPush();
   const req = buildSolveReq(h, decisionIndex);
   const params = { mode: h.mode, archetype: h.archetype, intensity: h.intensity, sizes: h.sizes, pot: req.pot, stack: req.stack, decisionIndex, preset: h.preset, quality: h.quality || 'daily', targetMbb: h.targetMbb || null };
+  // V1.27：不再读取/复用历史求解缓存。每次点击「解算」都基于当前手牌数据完整重跑求解流程。
+  // cacheKey 仅作为 job 元数据保留（兼容历史数据结构与已存记录），不再用于命中查找。
   const key = jobCacheKey(h, params);
-  const cached = findCachedJob(h, params);
-  if (cached) { toast('命中求解缓存，直接打开结果'); go('result/' + cached.id); return; }
   const job = {
     id: makeId('job'), handId: h.id, mode: h.mode, archetype: h.archetype, intensity: h.intensity,
     params, cacheKey: key, req, status: 'queued', progress: 0, createdAt: new Date().toISOString()
@@ -253,7 +253,7 @@ function submitSolve(h, decisionIndex) {
     }
   });
 }
-/** 收敛信息块：可剥削度为主指标，迭代次数仅辅助；mbb 单位明确标注 */
+/** 收敛信息块：V1.27 起三选一先到先停；可剥削度为主指标，mbb 单位明确标注 */
 function convHtml(info, pct, label, eta) {
   const m = info || {};
   const val = m.exploitabilityMbb, target = m.targetMbb;
@@ -265,11 +265,11 @@ function convHtml(info, pct, label, eta) {
     ? '<span class="conv-run">≈0 为近似模型测量下限，无法可靠判定收敛</span>'
     : reached
       ? '<span class="conv-ok">✓ 已达到目标，可停止</span>'
-      : val != null ? '<span class="conv-run">尚未达标，继续收敛中</span>' : '<span class="conv-run">正在计算可剥削度…</span>';
+      : val != null ? '<span class="conv-run">求解中，满足任一停止条件即结束</span>' : '<span class="conv-run">正在计算可剥削度…</span>';
   return `<div class="conv-box">
     <div class="conv-main"><span class="conv-label">可剥削度 NashConv</span>
       <b class="conv-val" id="convVal">${val == null ? '计算中' : (invalid ? '≈0' : fmt(val, 1))}</b><span class="conv-unit">mbb/hand</span></div>
-    <div class="conv-meta">目标 <b>&lt; ${targetText}</b> mbb/hand · mbb = 千分之一大盲 / 手 · 迭代 ${m.iterations != null ? Number(m.iterations).toLocaleString('en-US') : '—'}（辅助信息）</div>
+    <div class="conv-meta">目标 <b>&lt; ${targetText}</b> mbb/hand · mbb = 千分之一大盲 / 手 · 迭代 ${m.iterations != null ? Number(m.iterations).toLocaleString('en-US') : '—'}（三选一：1000 万次 / &lt;1 mbb / &gt;5 秒，先到先停）</div>
     <div class="conv-status">${status}</div>
     <div class="row between" style="margin-top:7px"><span class="small">${esc(label || '求解中')}</span>
       <span class="small mono">${(pct * 100).toFixed(0)}%${eta ? ' · 预计剩余 ' + Math.ceil(eta / 1000) + 's' : ''}</span></div>
@@ -800,7 +800,7 @@ function liveBodyHtml(h, street) {
   }
   if (!done && (livePreview.status === 'solving' || livePreview.status === 'queued') && livePreview.key === key) {
     return `<div class="live-msg"><span class="live-spin"></span> 正在计算实时策略 · ${Math.round(livePreview.pct * 100)}%</div>
-      <div class="tiny muted" style="padding:0 2px 4px">可剥削度 ${livePreview.mbb != null ? fmt(livePreview.mbb, 1) : '计算中'} / 目标 &lt;${livePreview.target != null ? livePreview.target : 50} mbb/hand（教学档）</div>
+      <div class="tiny muted" style="padding:0 2px 4px">可剥削度 ${livePreview.mbb != null ? fmt(livePreview.mbb, 1) : '计算中'} / 目标 &lt;${livePreview.target != null ? livePreview.target : STOP_LIMITS.targetMbb} mbb/hand（实时预览）</div>
       <div class="progress" style="margin-top:6px"><i style="width:${(livePreview.pct * 100).toFixed(0)}%"></i></div>`;
   }
   if (done) {
@@ -971,7 +971,8 @@ function runLivePreview(key) {
   if (t.mode !== 'live' && t.mode !== 'review') { updateLiveBody(); return; }
   const req = buildSolveReq(h, t.di);
   // 实时预览固定按「教学/粗略」档停止（目标 <50 mbb），只作交互反馈；正式解算用用户选定档位
-  req.iterations = 15000; req.preset = 'fast'; req.quality = 'teaching'; req.targetMbb = 50;
+  // 实时预览只收紧迭代预算以快速反馈；停止条件与正式解算一致（1000 万次 / <1 mbb / >5 秒）
+  req.iterations = 15000; req.preset = 'fast'; req.quality = 'teaching';
   const seq = ++livePreviewSeq;
   const finishWorker = () => { if (livePreviewWorker) { try { livePreviewWorker.terminate(); } catch (e) {} livePreviewWorker = null; } };
   if (typeof Worker === 'undefined') {
@@ -980,7 +981,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.26.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.27.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -1329,7 +1330,7 @@ function wizardStep3(h) {
     <label class="field" style="margin-top:8px"><span>自定义尺度（逗号分隔底池倍数，如 0.25,0.75）</span><input type="text" data-bind="customSizes" value="${esc((h.customSizes || []).join(','))}" placeholder="留空则使用上方预设"></label>
     <label class="check"><input type="checkbox" data-bind="allowCheckRaise" ${h.allowCheckRaise ? 'checked' : ''}>允许过牌加注 Check-Raise</label>
     <div class="grid g2" style="margin-top:6px">
-      <label class="field"><span>收敛目标（停止指标）</span><select data-bind="quality">${Object.values(CONVERGENCE_TARGETS).map(t => `<option value="${t.id}" ${(h.quality || 'daily') === t.id ? 'selected' : ''}>${esc(t.label)} · &lt;${t.targetMbb} mbb（预算 ${t.maxIterations.toLocaleString('en-US')} 次）</option>`).join('')}</select>
+      <label class="field"><span>复盘用途（停止条件统一）</span><select data-bind="quality">${Object.values(CONVERGENCE_TARGETS).map(t => `<option value="${t.id}" ${(h.quality || 'daily') === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>
         <span class="tiny muted" style="display:block;margin-top:4px">${esc((CONVERGENCE_TARGETS[h.quality || 'daily'] || CONVERGENCE_TARGETS.daily).hint)}</span></label>
       <label class="field"><span>当前底池覆盖 (BB，留空用推算值)</span><input type="number" step="0.1" min="0.1" data-bind="potOverrideBB" value="${esc(h.potOverrideBB ?? '')}" placeholder="自动推算"></label>
       <label class="field"><span>有效后手覆盖 (BB)</span><input type="number" step="1" min="1" data-bind="stackOverrideBB" value="${esc(h.stackOverrideBB ?? '')}" placeholder="自动推算"></label>
@@ -1428,15 +1429,21 @@ function renderResult(id) {
   const deepAllInCaution = topAction && topAction.type === 'ALLIN' && Number(shown.stacks || shown.stack || 0) >= 150
     && Number(topAction.sizeBB != null ? topAction.sizeBB : shown.stacks) > Number(shown.pot || 0) * 2;
   const bestEV = Math.max(...shown.actions.map(a => a.ev));
-  const convTarget = r.targetMbb != null ? r.targetMbb : 1;
+  const convTarget = r.targetMbb != null ? r.targetMbb : STOP_LIMITS.targetMbb;
   const convTargetText = convTarget < 1 ? fmt(convTarget, 1) : String(Math.round(convTarget));
   const convInvalid = r.exploitabilityMbb === 0;
   const convReached = !!r.converged || (r.exploitabilityMbb > 0 && r.exploitabilityMbb <= convTarget);
   const convScope = r.nashConvScope === 'gto-reference' ? '均衡基线（剥削路线非均衡，NashConv 不适用）' : '均衡解';
+  /* V1.27：三选一停止条件，按实际触发原因如实标注，不再出现「尚未达标；迭代已到预算上限」。 */
+  const stopReason = r.stopReason || (convReached ? 'nash' : 'iterations');
+  const iterCapText = Number(r.maxIterations || r.iterations || 0).toLocaleString('en-US');
+  const stopLabel = stopReason === 'nash' ? `NashConv < ${convTargetText} mbb`
+    : stopReason === 'time' ? `迭代时长 > ${STOP_LIMITS.maxDurationMs / 1000} 秒`
+      : `迭代 ${iterCapText} 次上限`;
   const convStatus = convInvalid
     ? '≈0 为近似模型的测量下限，无法可靠判定收敛；结果仅供趋势参考'
-    : convReached ? '✓ 已达到目标，可停止；混合频率与价值/诈唬比例可用于复盘'
-      : '尚未达到目标；迭代已到预算上限，结果为近似趋势，不宜抠混合频率';
+    : stopReason === 'nash' ? `✓ 已达停止条件（${stopLabel}）；混合频率与价值/诈唬比例可用于复盘`
+      : `✓ 已达停止条件（${stopLabel}）；结果为当前近似，可复盘但不宜抠精确混合频率`;
   const idxs = heroDecisionIndices(h);
   const pend = pendingHeroDecision(h);
   /* V1.21 结果页牌面：展示「当前决策点」的公共牌 + 你的手牌。
@@ -1502,7 +1509,7 @@ function renderResult(id) {
       ${statLine('最优动作 EV', fmt(bestEV) + ' BB')}
       ${statLine('实现 EV 差', shown.evLossBB != null ? fmt(shown.evLossBB) + ' BB' : '未录入实际动作（隐藏）')}
       ${statLine('收敛档位', esc((CONVERGENCE_TARGETS[r.quality] || CONVERGENCE_TARGETS.daily).label))}
-      ${statLine('迭代预算', Number(r.maxIterations || r.iterations || 0).toLocaleString('en-US') + ' 次（仅上限，不作有效性判据）')}
+      ${statLine('停止条件', `迭代 ${STOP_LIMITS.maxIterations.toLocaleString('en-US')} 次 / NashConv <${STOP_LIMITS.targetMbb} mbb / 时长 >${STOP_LIMITS.maxDurationMs / 1000} 秒（先到先停；实际：${stopLabel}）`)}
       ${statLine('树规模', (r.treeSize || '—') + ' 节点')}
     </div>
     ${shown.focus ? `<div class="hr"></div><h3>你的手牌 ${esc(shown.focus.cards.join(' '))}（牌力档 ${shown.focus.bucket}）</h3><div class="small muted">该手牌对 Villain 范围权益约 ${(shown.focus.equityVsVillainRange * 100).toFixed(1)}%；节点策略：${shown.focus.strategy.map(s => `${esc(s.label)} ${(s.freq * 100).toFixed(0)}%`).join(' · ')}</div>` : ''}
@@ -2365,9 +2372,9 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.26.0 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.27.0 · 翻前 / 翻后';
   render();
-  // V1.26.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
+  // V1.27.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。
   // 关键：seed 模块 276KB 动态 import 不能阻塞首屏 render —— 否则「新建复盘」向导的初始化
   // 会被推迟到 import 完成，测试/用户在此窗口内的操作会丢失。故放在 render 之后异步执行；

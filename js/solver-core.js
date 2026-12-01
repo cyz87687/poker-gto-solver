@@ -7,11 +7,11 @@
 import {
   matrixToCombos, comboEquityVsRange, bucketize, buildEquityMatrix,
   deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel, comboClass, comboStrength
-} from './cards.js?v=1.26.0';
-import { applyArchetypeToRange } from './range-by-action.js?v=1.26.0';
+} from './cards.js?v=1.27.0';
+import { applyArchetypeToRange } from './range-by-action.js?v=1.27.0';
 import {
   ARCHETYPE_PARAMS, rangeConditionParams, foldToRaiseByStreet, streetAdjustedRangeCondition
-} from './archetypes.js?v=1.26.0';
+} from './archetypes.js?v=1.27.0';
 
 export const N_BUCKETS = 10;
 /* V1.15：画像参数集中到 archetypes.js，solver-core 与范围派生层共用同一份口径 */
@@ -405,34 +405,40 @@ function dealLoop(ctx, root, fn) {
   }
   return weight > 0 ? total / weight : 0;
 }
-/* 停止指标（V1.14）：以可剥削度 exploitability / NashConv（mbb/hand）为准，迭代次数只是预算上限与辅助信息。
- * 口径参考 CFR+/MCCFR 与 PioSolver / GTOWizard：教学 <50 mbb；日常可靠 <1 mbb；精细大树 <0.5 mbb。
- * 本实现是 10 档牌力抽象的近似模型，存在抽象下限（实测约 7 mbb），达不到目标时如实提示，不伪造达标。 */
+/* 停止条件（V1.27）：三选一，先到先停 —— ①迭代 1000 万次 ②NashConv < 1 mbb ③迭代时长 > 5 秒。
+ * V1.14~V1.26 只把 NashConv 达标视为有效停止、迭代次数仅作预算，常出现「尚未达标；迭代已到预算上限」。
+ * 现改为明确的物理上限三选一，并由 stopReason 如实标注实际触发条件；converged 仍只代表 NashConv 达标，不伪造收敛。 */
+export const STOP_LIMITS = Object.freeze({
+  maxIterations: 10000000, // 1000 万次 CFR 迭代
+  targetMbb: 1,            // NashConv < 1 mbb/hand
+  maxDurationMs: 5000      // 迭代时长 > 5 秒
+});
+const STOP_HINT = `停止条件（三选一，先到先停）：迭代 ${STOP_LIMITS.maxIterations.toLocaleString('en-US')} 次 / NashConv <${STOP_LIMITS.targetMbb} mbb/hand / 迭代时长 >${STOP_LIMITS.maxDurationMs / 1000} 秒。档位仅作复盘用途标签，不改变停止上限。`;
 export const CONVERGENCE_TARGETS = {
   teaching: {
-    id: 'teaching', label: '教学 / 粗略复盘', targetMbb: 50, maxIterations: 20000,
-    hint: '目标 <50 mbb/hand：只看大方向，混合频率误差大，不适合抠价值/诈唬比例。CFR+ 通常 5k～20k 迭代。'
+    id: 'teaching', label: '教学 / 粗略复盘', targetMbb: STOP_LIMITS.targetMbb,
+    maxIterations: STOP_LIMITS.maxIterations, maxDurationMs: STOP_LIMITS.maxDurationMs, hint: STOP_HINT
   },
   daily: {
-    id: 'daily', label: '日常可靠复盘（对标 PioSolver）', targetMbb: 1, maxIterations: 500000,
-    hint: '目标 <1 mbb/hand：可用于学习复盘、价值/诈唬比例与范围笔记。单街/两街且尺度较少约 10 万～50 万迭代；三街、多尺度或深码大树需更多。'
+    id: 'daily', label: '日常可靠复盘（对标 PioSolver）', targetMbb: STOP_LIMITS.targetMbb,
+    maxIterations: STOP_LIMITS.maxIterations, maxDurationMs: STOP_LIMITS.maxDurationMs, hint: STOP_HINT
   },
   fine: {
-    id: 'fine', label: '精细 / 三街大树深码', targetMbb: 0.5, maxIterations: 1000000,
-    hint: '目标 <0.5 mbb/hand：100 万次迭代预算，适合三街、多下注尺寸、深码大树，耗时较长。'
+    id: 'fine', label: '精细 / 三街大树深码', targetMbb: STOP_LIMITS.targetMbb,
+    maxIterations: STOP_LIMITS.maxIterations, maxDurationMs: STOP_LIMITS.maxDurationMs, hint: STOP_HINT
   }
 };
 export const SOLVE_ITER = { fast: 100000, precise: 500000 }; // 兼容旧调用：仅作为预算别名，不再作为「有效性」判据
 
-/** 解析收敛配置：targetMbb 为停止指标，maxIterations 仅为预算上限。显式 iterations（预览/测试）只收紧预算。 */
+/** 解析停止配置：三档统一三选一上限；显式 iterations / maxDurationMs 仅供实时预览与测试收紧上限。 */
 export function resolveConvergence(req = {}) {
   const q = CONVERGENCE_TARGETS[req.quality] ? req.quality : 'daily';
   const t = CONVERGENCE_TARGETS[q];
-  const rawTarget = Number(req.targetMbb);
-  const targetMbb = Number.isFinite(rawTarget) && rawTarget > 0 ? rawTarget : t.targetMbb;
   const rawIter = Number(req.iterations);
-  const maxIterations = Number.isFinite(rawIter) && rawIter > 0 ? Math.floor(rawIter) : t.maxIterations;
-  return { quality: q, targetMbb, maxIterations, label: t.label, hint: t.hint };
+  const maxIterations = Number.isFinite(rawIter) && rawIter > 0 ? Math.floor(rawIter) : STOP_LIMITS.maxIterations;
+  const rawMs = Number(req.maxDurationMs);
+  const maxDurationMs = Number.isFinite(rawMs) && rawMs > 0 ? Math.floor(rawMs) : STOP_LIMITS.maxDurationMs;
+  return { quality: q, targetMbb: STOP_LIMITS.targetMbb, maxIterations, maxDurationMs, label: t.label, hint: t.hint };
 }
 
 /** 当前平均策略的可剥削度 NashConv = max(0, BR_H - Eq) + max(0, Eq - BR_V)，单位 mbb/hand */
@@ -459,7 +465,7 @@ function runCFR(ctx, root, onProgress, label, conv = null) {
     const pD = pH[bh] * pV[bv];
     if (pD > 0) pairs.push([bh, bv, pD]);
   }
-  if (!pairs.length) return { iterations: 0, exploitabilityMbb: null, converged: false, targetMbb: conv ? conv.targetMbb : null };
+  if (!pairs.length) return { iterations: 0, exploitabilityMbb: null, converged: false, targetMbb: conv ? conv.targetMbb : null, stopReason: 'iterations', durationMs: 0 };
   const iters = Math.max(1, Math.floor(ctx.iterations) || 0);
   const step = Math.max(10, Math.floor(iters / 120));
   // 检查点对齐「一轮完整牌力档扫描」，避免半轮采样造成的 NashConv 假震荡
@@ -469,9 +475,13 @@ function runCFR(ctx, root, onProgress, label, conv = null) {
   // 采样式 CFR 的单次 NashConv 会震荡（偶发 0 值），必须用 3 点滑动窗口 + 连续达标 + 最小迭代门槛防误判
   const history = [];
   const minIters = Math.min(Math.floor(iters * 0.1), 5000);
-  let lastMbb = null, converged = false, ran = 0;
+  // V1.27：三选一停止条件中的「时长 > 5s」。每 128 次迭代看一次时钟，避免千万级循环被 Date.now 拖慢。
+  const maxMs = conv && conv.maxDurationMs ? conv.maxDurationMs : STOP_LIMITS.maxDurationMs;
+  const started = Date.now();
+  let lastMbb = null, converged = false, ran = 0, stopReason = 'iterations';
   for (let it = 0; it < iters; it++) {
     if (ctx.cancelled) throw new Error('CANCELLED');
+    if ((it & 127) === 0 && Date.now() - started > maxMs) { stopReason = 'time'; break; }
     const pr = pairs[it % pairs.length]; // 轮转覆盖全部牌力档组合，等价于按序全量扫描
     cfr(root, pr[0], pr[1], 1, 1, pr[2], ctx);
     ran = it + 1;
@@ -479,7 +489,9 @@ function runCFR(ctx, root, onProgress, label, conv = null) {
       history.push(measureNashConv(ctx, root));
       if (history.length > 3) history.shift();
       lastMbb = Math.round(history.reduce((a, b) => a + b, 0) / history.length * 10) / 10;
-      if (ran >= minIters && history.length >= 3 && history.every(x => x > 0 && x <= conv.targetMbb)) converged = true;
+      if (ran >= minIters && history.length >= 3 && history.every(x => x > 0 && x <= conv.targetMbb)) {
+        converged = true; stopReason = 'nash';
+      }
     }
     if (onProgress && (it % step === 0 || ran === iters || converged)) {
       onProgress(ran / iters, label, {
@@ -491,7 +503,8 @@ function runCFR(ctx, root, onProgress, label, conv = null) {
   }
   if (conv && lastMbb == null) lastMbb = measureNashConv(ctx, root);
   // 实际执行的迭代次数（界面显示为「辅助信息」，有效性只看 exploitabilityMbb）
-  return { iterations: ran, exploitabilityMbb: lastMbb, converged, targetMbb: conv ? conv.targetMbb : null };
+  return { iterations: ran, exploitabilityMbb: lastMbb, converged, targetMbb: conv ? conv.targetMbb : null,
+    stopReason, durationMs: Date.now() - started, reachedIterationCap: ran >= iters };
 }
 function heatFor(ctx, root, heroCombos, hb, villainCombos, vb, who) {
   const heat = Array.from({ length: 13 }, () => new Array(13).fill(0));
@@ -791,6 +804,8 @@ export function solveCore(req, onProgress = () => {}) {
     actions: rootActs.map((a, i) => ({ type: a.type, sizeBB: a.raiseTo != null ? a.raiseTo : (a.amount != null ? a.amount : null), label: a.label, freq: gtoFreqRounded[i], ev: Math.round(gtoEV[i] * 100) / 100 })),
     userAction: req.userAction || null, evLossBB,
     exploitGainBB: null, exploitabilityMbb, iterations: itersRun, iterationsExploit: null, treeSize,
+    // V1.27：实际触发的停止条件（nash / iterations / time），供结果页如实标注
+    stopReason: gtoRun.stopReason || (gtoRun.converged ? 'nash' : 'iterations'),
     durationMs: Date.now() - t0,
     convergenceNote: phase === 'preflop'
       ? '翻前近似：起手牌范围对抗权益分档（蒙特卡洛补全 5 张公共牌）+ 街内 CFR；未展开翻后博弈树，不等同商业 Solver 的翻前解，仅供范围对抗参考。迭代口径：1 次迭代 = 1 次 CFR 遍历，统计次数 = 实际执行次数'
