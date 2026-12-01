@@ -458,6 +458,10 @@ canvas{max-width:100%;display:block}
 .freq-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(126px,1fr));gap:6px;flex:1;min-width:0}
 .freq-tile{position:relative;display:flex;align-items:center;justify-content:space-between;gap:5px;min-height:32px;padding:6px 9px;border:0;border-radius:6px;background:var(--tile);color:#fff;cursor:pointer;text-align:left;overflow:hidden;transition:transform .12s ease,box-shadow .12s ease,filter .12s ease}
 .freq-tile:hover,.freq-tile:focus-visible{transform:translateY(-1px);box-shadow:0 3px 10px rgba(20,30,50,.2);filter:brightness(1.06);outline:none}
+/* V1.31：无 13×13 手牌类别网格时（翻前），色块退化为纯展示，不可点击 */
+.freq-tile.is-static{cursor:default}
+.freq-tile.is-static:hover{transform:none;box-shadow:none;filter:none}
+.freq-note{margin-top:8px;font-size:10.5px;line-height:1.6;color:var(--text-3);background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 .freq-tile .ft-label{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .freq-tile .ft-pct{font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;flex:none}
 .ft-badge{position:absolute;top:0;right:0;font-style:normal;font-size:8.5px;line-height:1;padding:2px 4px;border-bottom-left-radius:5px;background:rgba(255,255,255,.22);letter-spacing:.3px}

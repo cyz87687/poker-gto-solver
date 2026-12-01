@@ -1,22 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.30.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.31.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.30.0';
+} from './hand.js?v=1.31.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.30.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.30.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.30.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.30.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.30.0';
-import { rangesForDecision } from './range-by-action.js?v=1.30.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.30.0';
+} from './db.js?v=1.31.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.31.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.31.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.31.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.31.0';
+import { rangesForDecision } from './range-by-action.js?v=1.31.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.31.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -102,7 +102,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.30.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.31.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -1017,7 +1017,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.30.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.31.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -1397,20 +1397,22 @@ function statLine(k, v) { return `<div class="stat-line"><span class="muted">${e
 
 /* ---------------- 结果页 ---------------- */
 /* V1.19 频率下钻：从当前结果/当前 tab 定位到实际显示的那张策略网格 */
+/* V1.31：翻前没有 13×13 手牌类别网格（strategyHeatFor 仅在 board 非空时构造），
+ * 统一走 strategyGrid 判空，取不到就是 null —— 不能再靠 `!strat` 判空（空数组是真值）。 */
+const NO_GRID_HINT = '这个决策点没有 13×13 手牌类别网格：翻前是「范围对范围」的近似解，只给动作频率与 EV，翻后结果才能按手牌类别下钻。';
 function currentFreqContext() {
   const job = state().jobs.find(j => j.id === routeInfo().id);
   if (!job || !job.result) return null;
   const r = job.result;
-  const useGto = ui.resTab === 'gto' && !!r.gtoActions;
-  const sm = r.heatmap && r.heatmap.strategy;
-  const strat = sm ? (useGto && sm.gto ? sm.gto : sm.hero) : null;
-  return { job, r, useGto, strat, mode: useGto ? 'gto' : r.mode };
+  const useGto = (ui.resTab || (r.mode === 'exploit' ? 'exploit' : 'gto')) === 'gto' && !!r.gtoActions;
+  return { job, r, useGto, strat: strategyGrid(r, useGto), mode: useGto ? 'gto' : r.mode };
 }
 function openFreqCellDetail(i, j) {
   const ctx = currentFreqContext();
-  if (!ctx || !ctx.strat || !ctx.strat[i]) return;
+  if (!ctx) return;
+  if (!ctx.strat) { toast(NO_GRID_HINT); return; }
   const { job, r, useGto, strat, mode } = ctx;
-  const cell = strat[i][j];
+  const cell = strat[i] && strat[i][j];
   if (!cell) return;
   const blocked = [...(job.req && job.req.board || []), ...((r.focus && r.focus.cards) || [])];
   const gtoCell = !useGto && r.heatmap && r.heatmap.strategy && r.heatmap.strategy.gto
@@ -1424,7 +1426,8 @@ function openFreqCellDetail(i, j) {
 }
 function openFreqActionDetail(kind) {
   const ctx = currentFreqContext();
-  if (!ctx || !ctx.strat) return;
+  if (!ctx) return;
+  if (!ctx.strat) { toast(NO_GRID_HINT); return; }
   const { strat, mode, useGto } = ctx;
   const rows = [];
   for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
@@ -1522,7 +1525,7 @@ function renderResult(id) {
   </div><div class="tiny muted" style="margin-top:6px">点击 Hero 决策可切换复盘节点（重新求解）</div></div>
   <div class="card"><div class="card-title"><h2>${tab === 'exploit' ? '剥削路线输出' : '均衡输出'}</h2><span class="pill">EV 单位：BB</span></div>
     <div class="tiny muted" style="margin-bottom:6px">频率按你的手牌 ${shown.focus ? esc(shown.focus.cards.join(' ')) : ''} 的条件策略；EV 为全范围动作平均值。</div>
-    ${freqOverviewHtml(freqItems(shown.actions), shown.focus ? freqItems(shown.actions, shown.focus) : null)}
+    ${freqOverviewHtml(freqItems(shown.actions), shown.focus ? freqItems(shown.actions, shown.focus) : null, { clickable: !!strategyGrid(r, tab === 'gto' && !!r.gtoActions) })}
     ${deepAllInCaution ? '<div class="notice" style="margin-bottom:8px">风险提示：主推深码超底池全下，需对手大量弃牌才成立；模型为近似结果，实盘慎用。</div>' : ''}
     <div class="table-wrap"><table class="ev-table"><thead><tr><th>动作</th><th class="num">${tab === 'exploit' ? '剥削频率' : '均衡频率'}</th><th class="num">动作 EV</th><th>标签</th></tr></thead><tbody>
       ${shownActions.map((a, i) => {
@@ -1794,8 +1797,8 @@ function postRender(name, id) {
         const a = $('#heatHero'), b = $('#heatVillain');
         const rj = job.result;
         const useGto = ui.resTab === 'gto' && rj.gtoActions;
-        const strat = rj.heatmap && rj.heatmap.strategy
-          ? (useGto && rj.heatmap.strategy.gto ? rj.heatmap.strategy.gto : rj.heatmap.strategy.hero) : null;
+        // V1.31：与频率下钻共用同一套判空，避免两处逻辑分叉（翻前为空数组时统一退回进攻范围图）
+        const strat = strategyGrid(rj, useGto);
         const shownR = useGto ? { ...rj, mode: 'gto' } : rj;
         if (a && strat && strat.length) {
           renderStrategyHeatmap(a, strat, {
@@ -2408,9 +2411,9 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.30.0 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.31.0 · 翻前 / 翻后';
   render();
-  // V1.30.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
+  // V1.31.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。
   // 关键：seed 模块 276KB 动态 import 不能阻塞首屏 render —— 否则「新建复盘」向导的初始化
   // 会被推迟到 import 完成，测试/用户在此窗口内的操作会丢失。故放在 render 之后异步执行；

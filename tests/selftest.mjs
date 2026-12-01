@@ -24,7 +24,7 @@ import {
 } from '../js/range-by-action.js';
 import {
   actionKind, freqItems, comboCodesForClass, comboKey, threeWay,
-  freqOverviewHtml, freqCellHtml, freqActionHtml
+  freqOverviewHtml, freqCellHtml, freqActionHtml, strategyGrid
 } from '../js/freq-view.js';
 
 let pass = 0, fail = 0;
@@ -1903,6 +1903,36 @@ Stacks: Hero=100 Villain=100 (BB)
 Preflop: UTG fold, MP raise 5, CO fold, BTN call 5, SB fold, BB fold`;
   const p6m = parseHH(hh6mp);
   ok('[V1.30] 6max MP 拿到中位预设（hj 档）', p6m.hand.rangePresets.hero === 'hj', JSON.stringify(p6m.hand.rangePresets));
+}
+
+/* ---------------- V1.31：翻前点击动作频率色块不再抛运行时错误 ---------------- */
+console.log('\n[V1.31] 频率下钻的网格判空（翻前无 13×13 手牌类别网格）');
+{
+  const mkGrid = () => Array.from({ length: 13 }, (_, i) => Array.from({ length: 13 }, (_, j) => (i === j ? { fold: 0, call: 0, raise: 1, main: 'raise', mix: false, n: 6 } : null)));
+  // 翻前：solver-core 里 strategyHeatFor 被 board.length > 0 挡住，heatmap.strategy.hero = []
+  ok('[V1.31] 翻前空数组网格被判为不可用（旧代码 `!strat` 判不出，导致 strat[i][j] 抛 TypeError）',
+    strategyGrid({ heatmap: { strategy: { hero: [] } } }, false) === null);
+  ok('[V1.31] strategyHeatFor 早退返回 {hero:[],villain:[]} 也被判为不可用',
+    strategyGrid({ heatmap: { strategy: { hero: { hero: [], villain: [] } } } }, false) === null);
+  ok('[V1.31] 没有 heatmap 时安全返回 null',
+    strategyGrid({}, false) === null && strategyGrid(null, false) === null);
+  ok('[V1.31] 行数不足 13 的残缺网格判为不可用',
+    strategyGrid({ heatmap: { strategy: { hero: mkGrid().slice(0, 5) } } }, false) === null);
+  const grid = mkGrid();
+  ok('[V1.31] 翻后 13×13 网格正常取出', strategyGrid({ heatmap: { strategy: { hero: grid } } }, false) === grid);
+  const exploit = { hero: mkGrid(), gto: mkGrid() };
+  ok('[V1.31] 剥削档优先取 gto 基线网格',
+    strategyGrid({ heatmap: { strategy: exploit } }, true) === exploit.gto
+    && strategyGrid({ heatmap: { strategy: exploit } }, false) === exploit.hero);
+
+  const items = freqItems([{ type: 'FOLD', label: '弃牌', freq: 0.2, ev: 0 }, { type: 'CALL', label: '跟注', freq: 0.8, ev: 1 }]);
+  const onHtml = freqOverviewHtml(items, null);
+  const offHtml = freqOverviewHtml(items, null, { clickable: false });
+  ok('[V1.31] 网格可用时色块仍可点击（保留 freqAction 事件）', /class="freq-tile"[^>]*data-act="freqAction"/.test(onHtml));
+  ok('[V1.31] 网格不可用时色块退化为静态块，不再带 data-act',
+    !/data-act="freqAction"/.test(offHtml) && (offHtml.match(/class="freq-tile is-static"/g) || []).length === 2);
+  ok('[V1.31] 网格不可用时给出原因说明（而非让用户点出报错）',
+    /翻前是「范围对范围」的近似解/.test(offHtml) && !/点击色块或热力格看花色分布/.test(offHtml));
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);

@@ -1,7 +1,7 @@
 /* freq-view.js —— V1.19 图形化频率展示（纯函数 / 无 DOM / 无副作用）
  * 设计目标：把求解结果里的频率按「宽度即数值」可视化，并支持点击下钻到花色组合。
  * 颜色沿用现有策略热力图口径：弃牌灰蓝、跟注蓝、加注红（红=进攻，与 A 股涨色同源）。 */
-import { RANKS, SUITS, SUIT_SYM } from './cards.js?v=1.30.0';
+import { RANKS, SUITS, SUIT_SYM } from './cards.js?v=1.31.0';
 
 export const FREQ_COLORS = {
   fold:  { solid: '#6b7787', soft: '#e8ecf3', fg: '#5a6678', letter: 'F', name: '弃牌' },
@@ -54,6 +54,19 @@ function comboLabel(code) {
   return String(code || '').replace(/([2-9TJQKA])([cdhs])/g, (_, r, s) => r + SUIT_SYM[s]);
 }
 
+/** V1.31 取出「可用的 13×13 手牌类别策略网格」；取不到返回 null。
+ * 背景：翻前（无公共牌）求解器不构造 strategyHeatFor，heatmap.strategy.hero 是空数组；
+ * 该对象里的 hero/gto 也可能因节点缺失退回 {hero:[],villain:[]}。
+ * 旧代码只用 `!strat` 判空，空数组是真值 → 后续 strat[i][j] 抛 TypeError（用户可见「运行时错误」）。 */
+export function strategyGrid(r, useGto) {
+  const sm = r && r.heatmap && r.heatmap.strategy;
+  if (!sm) return null;
+  const g = useGto && sm.gto ? sm.gto : sm.hero;
+  if (!Array.isArray(g) || g.length !== 13) return null;
+  if (!g.every(row => Array.isArray(row) && row.length === 13)) return null;
+  return g;
+}
+
 /** 动作项 → 三路频率（弃 / 跟 / 加） */
 export function threeWay(items) {
   const o = { fold: 0, call: 0, raise: 0 };
@@ -84,15 +97,21 @@ function miniBar(three) {
     `<i style="width:${(three[k] * 100).toFixed(2)}%;background:${FREQ_COLORS[k].solid}" title="${FREQ_COLORS[k].name} ${pct(three[k])}"></i>`).join('') + '</div>';
 }
 
-function scopeBlock(label, items, hint) {
+function scopeBlock(label, items, hint, clickable = true) {
   const valid = items.filter(x => x.freq > 0);
   const ranked = valid.slice().sort((a, b) => b.freq - a.freq);
   const hi = ranked[0], lo = ranked[ranked.length - 1];
   const tiles = items.map(it => {
     const c = FREQ_COLORS[it.kind];
     const badge = hi && it === hi ? '<em class="ft-badge hi">最高</em>' : (lo && it === lo && it !== hi ? '<em class="ft-badge lo">最低</em>' : '');
-    return `<button class="freq-tile" data-act="freqAction" data-v="${it.kind}" data-kind="${it.kind}" style="--tile:${c.solid}" title="${escv(it.label)}：${pct(it.freq)}｜点击查看使用该动作的手牌类别">
-      <span class="ft-label">${escv(it.label)}</span><b class="ft-pct">${pct(it.freq)}</b>${badge}</button>`;
+    const tip = clickable
+      ? `${escv(it.label)}：${pct(it.freq)}｜点击查看使用该动作的手牌类别`
+      : `${escv(it.label)}：${pct(it.freq)}｜翻前近似解不提供手牌类别拆解`;
+    // V1.31：网格不可用时渲染为静态块（不带 data-act），避免点出运行时错误
+    const tag = clickable ? 'button' : 'div';
+    const attrs = clickable ? `data-act="freqAction" data-v="${it.kind}"` : 'aria-disabled="true"';
+    return `<${tag} class="freq-tile${clickable ? '' : ' is-static'}" ${attrs} data-kind="${it.kind}" style="--tile:${c.solid}" title="${tip}">
+      <span class="ft-label">${escv(it.label)}</span><b class="ft-pct">${pct(it.freq)}</b>${badge}</${tag}>`;
   }).join('');
   const gap = hi && lo ? ((hi.freq - lo.freq) * 100).toFixed(1) : '0.0';
   return `<div class="freq-scope"><b>${escv(label)}</b><div class="freq-tiles">${tiles}</div></div>
@@ -100,14 +119,20 @@ function scopeBlock(label, items, hint) {
     <div class="freq-summary">${hint ? escv(hint) + ' · ' : ''}最高 <b>${hi ? escv(hi.label) + ' ' + pct(hi.freq) : '—'}</b>${lo && lo !== hi ? ` · 最低非零 <b>${escv(lo.label)} ${pct(lo.freq)}</b> · 高低差 <b>${gap}pp</b>` : ''}</div>`;
 }
 
-/** 结果页顶部：全范围 / 你的手牌 两行频率总览 */
-export function freqOverviewHtml(itemsRange, focusItems) {
+/** 结果页顶部：全范围 / 你的手牌 两行频率总览
+ * opts.clickable=false 时色块不可下钻（翻前无 13×13 手牌类别网格），并给出原因说明。 */
+export function freqOverviewHtml(itemsRange, focusItems, opts = {}) {
   if (!itemsRange || !itemsRange.length) return '';
-  const scopes = [scopeBlock('全范围', itemsRange, '宽度=频率')];
+  const clickable = opts.clickable !== false;
+  const scopes = [scopeBlock('全范围', itemsRange, '宽度=频率', clickable)];
   if (focusItems && focusItems.length) {
-    scopes.push(scopeBlock('你的手牌', focusItems.map(it => ({ ...it, freq: it.focusFreq == null ? it.freq : it.focusFreq })), '手牌级条件频率'));
+    scopes.push(scopeBlock('你的手牌', focusItems.map(it => ({ ...it, freq: it.focusFreq == null ? it.freq : it.focusFreq })), '手牌级条件频率', clickable));
   }
-  return `<div class="freq-panel"><div class="freq-hd"><b>动作频率分布</b><span class="tiny muted">色块宽度 = 频率 · 红=加注 / 蓝=跟注 / 灰=弃牌 · 点击色块或热力格看花色分布</span></div>${scopes.join('<div class="freq-divider"></div>')}</div>`;
+  const hint = clickable
+    ? '色块宽度 = 频率 · 红=加注 / 蓝=跟注 / 灰=弃牌 · 点击色块或热力格看花色分布'
+    : '色块宽度 = 频率 · 红=加注 / 蓝=跟注 / 灰=弃牌';
+  const note = clickable ? '' : '<div class="freq-note">翻前是「范围对范围」的近似解，只给出各动作在牌力档位上的占比，没有 13×13 手牌类别网格 —— 所以这里的色块不能点开看花色组合。翻后（翻牌 / 转牌 / 河牌）的结果页可以点击下钻。</div>';
+  return `<div class="freq-panel"><div class="freq-hd"><b>动作频率分布</b><span class="tiny muted">${hint}</span></div>${scopes.join('<div class="freq-divider"></div>')}${note}</div>`;
 }
 
 /* ---------- 点击下钻：手牌类别 → 花色组合 ---------- */
