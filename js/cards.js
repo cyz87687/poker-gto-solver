@@ -103,16 +103,38 @@ function classScore(i, j) {
   if (hi >= 11 && lo >= 9) s += 0.03;
   return Math.min(s, 0.98);
 }
+/* V1.30：范围预设重标定 + 补齐位置档
+ *
+ * ── 旧表两个问题 ──
+ * ① 标签宽度全部虚标。presetMatrix 产出的是渐变权重矩阵，而 matrixToCombos 的进池阈值是
+ *    w ≥ 0.02；classScore 的过渡带只有 0.11 宽 → 只要 classScore > cut − 0.055 就整格进池。
+ *    结果是「BTN 开池 40%」实际给到 61.7%（818 组合）、「BB 防守 70%」实际 89.1%（1182 组合）。
+ *    UI 标签与求解器真正看到的范围差出 20 个百分点，用户据标签判断范围必然失真。
+ * ② 位置档只覆盖 BB/SB/BTN，枪口位（UTG/MP/HJ/CO）在 hand.js 里全部 fallback 到 btn，
+ *    于是 6max UTG 与 BTN 拿到同一套 61.7% 的范围——枪口开得比庄位还宽，物理上就不成立。
+ *
+ * ── 新口径 ──
+ * name 一律标注「进池组合数 / 1326」的实测宽度（与求解器 matrixToCombos 口径一致），
+ * 位置档按 100BB 现金局 GTO 开池宽度重新标定：
+ *   UTG 13% < HJ 20% < CO 25% < SB 40% < BTN 50%
+ * 风格档（tag/lag/bb/station）cut 不动，只把标签改成实测值，避免行为漂移。 */
 export const RANGE_PRESETS = [
-  { id: 'tag', name: '紧凶（约前 15%）', cut: 0.63 },
-  { id: 'btn', name: 'BTN 开池（约前 40%）', cut: 0.46 },
-  { id: 'lag', name: '松凶（约前 35%）', cut: 0.49 },
-  { id: 'bb', name: 'BB 防守（约前 70%）', cut: 0.33 },
-  { id: 'station', name: '跟注站（约前 85%）', cut: 0.24 },
+  { id: 'utg', name: 'UTG 枪口开池（约前 13%）', cut: 0.700 },
+  { id: 'hj', name: 'HJ/MP 中位开池（约前 20%）', cut: 0.640 },
+  { id: 'co', name: 'CO 关位开池（约前 25%）', cut: 0.612 },
+  { id: 'btn', name: 'BTN 庄位开池（约前 50%）', cut: 0.505 },
+  { id: 'sb', name: 'SB 小盲应对（约前 40%）', cut: 0.545 },
+  { id: 'tag', name: '紧凶画像（约前 23%）', cut: 0.63 },
+  { id: 'lag', name: '松凶画像（约前 55%）', cut: 0.49 },
+  { id: 'bb', name: 'BB 大盲防守（约前 89%）', cut: 0.33 },
+  { id: 'station', name: '跟注站（约前 99%，近乎全范围）', cut: 0.24 },
   { id: 'all', name: '全范围（100%）', cut: -1 }
 ];
 export function presetMatrix(id) {
-  const p = RANGE_PRESETS.find(x => x.id === id) || RANGE_PRESETS[1];
+  // fallback 显式指向 btn：旧代码取 RANGE_PRESETS[1]，数组一插位置档就会悄悄换成别的预设
+  const p = RANGE_PRESETS.find(x => x.id === id)
+    || RANGE_PRESETS.find(x => x.id === 'btn')
+    || RANGE_PRESETS[0];
   const m = emptyMatrix();
   for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
     m[i][j] = Math.max(0, Math.min(1, (classScore(i, j) - (p.cut - 0.055)) / 0.11));

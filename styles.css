@@ -120,6 +120,12 @@ tr:last-child td{border-bottom:0}
 .river-lesson .lesson-hd{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;background:var(--surface-2);font-weight:600;font-size:13px}
 .river-lesson .lesson-sec{padding:10px 12px;border-top:1px solid var(--line);font-size:12px;line-height:1.7}
 .river-lesson .lesson-sec>b{display:block;margin-bottom:4px;color:var(--accent)}
+/* V1.30：结论条 —— 先给「跟/弃」一句话，再展开理由，避免术语堆叠 */
+.river-lesson .lesson-verdict{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:10px 12px;border-top:1px solid var(--line);background:var(--surface-2);font-size:12px;line-height:1.6}
+.river-lesson .lesson-verdict .v-word{font-size:17px;font-weight:700;letter-spacing:.5px}
+.river-lesson .lesson-verdict .v-why{color:var(--text-2)}
+.river-lesson .lesson-verdict.go .v-word{color:var(--up,#b3261e)}
+.river-lesson .lesson-verdict.fold .v-word{color:var(--down,#3a6b22)}
 .river-lesson.lesson-empty{opacity:.9}
 .river-lesson.lesson-empty .lesson-sec{background:var(--surface-1)}
 .lesson-combo{display:inline-flex;align-items:center;gap:3px;margin:2px 4px 2px 0;padding:2px 6px;border:1px solid var(--line);border-radius:4px;font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}

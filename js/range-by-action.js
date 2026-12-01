@@ -19,8 +19,8 @@
  * 设计约束：仅用于本次求解；不写回 hand.ranges，不改动 IndexedDB 已录数据。
  * Hero 手牌已知，其范围保持原样，避免手牌条件频率因手牌被排除而退化。
  */
-import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength } from './cards.js?v=1.29.0';
-import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.29.0';
+import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength } from './cards.js?v=1.30.0';
+import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.30.0';
 
 /** 52 choose 2 —— 全范围组合总数，宽度百分比以此为分母 */
 export const TOTAL_COMBOS = 1326;
@@ -41,8 +41,11 @@ const RESPONDER_CLASS = { UTG: 'UTG', 'UTG+1': 'UTG', 'UTG+2': 'UTG', LJ: 'LJ', 
 const TIER_WIDTH = { 4: [4, 6], 5: [1.5, 3], 6: [1, 1.5] };
 const TIER_CLAMP = { 4: [1.5, 8], 5: [0.8, 4], 6: [0.5, 2] };
 const TIER_LABEL = { 2: '开池', 3: '3bet', 4: '4bet', 5: '5bet', 6: '6bet+' };
-/** 开池档：各位置的开池范围宽度（GTO 口径，绝对全范围 %） */
-const OPEN_WIDTH = { EP: 16.5, CO: 23.5, BTN: 42.5, SB: 37.5, BB: 78 };
+/** 开池档：各位置的开池范围宽度（GTO 口径，绝对全范围 %）
+ *  V1.30：与 cards.js 的位置预设对齐 —— 枪口收紧（EP 16.5 → 15）、庄位放宽（BTN 42.5 → 48）、
+ *  关位微调（CO 23.5 → 25）。小盲 37.5 → 40 与新增的 SB 预设（40%）保持同一口径，
+ *  避免「Hero 侧按 40% 应对、对手侧按 37.5% 开池」这种一侧紧一侧松的错配。 */
+const OPEN_WIDTH = { EP: 15, CO: 25, BTN: 48, SB: 40, BB: 78 };
 const OPEN_CLAMP = [4, 90];
 
 /* ---------------- L4 结构修正阶梯（按「几个 BB」分段） ---------------- */

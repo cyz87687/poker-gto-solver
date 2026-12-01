@@ -62,7 +62,9 @@ async function main() {
   ok('教学块标题正确', /河牌决策教学/.test(d.lessonTitle), d.lessonTitle);
   ok('教学四段齐全（赔率/MDF/拆解/画像调整）', d.lessonSecs.length === 4, 'secs=' + d.lessonSecs.length);
   ok('教学展示抓诈门槛 28.6%', d.lessonSecs.some(s => /28\.6%/.test(s)), (d.lessonSecs[0]||'').slice(0,140));
-  ok('教学解释 MDF 与高频跟注', d.lessonSecs.some(s => /MDF/.test(s) && /高频跟注/.test(s)), (d.lessonSecs[1]||'').slice(0,140));
+  // V1.30：教学卡改口语化，第②段标题由「为什么 GTO 高频跟注（MDF）」改为「为什么不能见注就弃」，
+  // 但 MDF 概念与「弃太多会被打劫」的因果必须保留 —— 断言改查这两点。
+  ok('教学解释 MDF 与「不能弃太多」的道理', d.lessonSecs.some(s => /MDF/.test(s) && /打劫/.test(s)), (d.lessonSecs[1]||'').slice(0,140));
   ok('教学含 TAG/LAG 频率调整', d.lessonSecs.some(s => /TAG/.test(s) && /LAG/.test(s)), (d.lessonSecs[3]||'').slice(0,140));
   ok('教学展示价值/诈唬组合及数量', d.combos.length >= 4 && d.combos.some(x => /QJs/.test(x)), d.combos.slice(0,8).join(' '));
   ok('策略热力图为 13×13 = 169 格', d.stratCells === 169, 'cells=' + d.stratCells);

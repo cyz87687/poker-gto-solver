@@ -1,7 +1,7 @@
 /* selftest.mjs —— 纯逻辑自测（Node 运行：npm test / node tests/selftest.mjs） */
 import {
   parseCard, cardStr, eval7, presetMatrix, emptyMatrix, matrixToCombos,
-  comboEquityVsRange, mulberry32, applyRangeWidth, rankStrength, comboStrength
+  comboEquityVsRange, mulberry32, applyRangeWidth, rankStrength, comboStrength, RANGE_PRESETS
 } from '../js/cards.js';
 import {
   parseHH, validateHand, deriveState, serializeHH, defaultHand, heroDecisionIndices, pendingHeroDecision,
@@ -781,8 +781,9 @@ console.log('\n[16] V1.15 对手范围绝对宽度口径（位置对 × 风格 �
   });
   const rOpenEP = rangesForDecision(mkOpen('MP'), 2, optG);
   const rOpenBTN = rangesForDecision(mkOpen('BTN'), 2, optG);
-  ok('对手为开池方时按位置开池宽度收窄（EP 16.5% / BTN 42.5%）',
-    rOpenEP.widthInfo.tier === '开池' && near(rOpenEP.widthInfo.pct, 16.5, 0.1) && near(rOpenBTN.widthInfo.pct, 42.5, 0.1),
+  // V1.30：开池宽度口径调整 —— 枪口收紧 16.5 → 15、庄位放宽 42.5 → 48（与 cards.js 位置预设对齐）
+  ok('对手为开池方时按位置开池宽度收窄（EP 15% / BTN 48%）',
+    rOpenEP.widthInfo.tier === '开池' && near(rOpenEP.widthInfo.pct, 15, 0.1) && near(rOpenBTN.widthInfo.pct, 48, 0.1),
     `EP=${rOpenEP.widthInfo.pct.toFixed(2)}% BTN=${rOpenBTN.widthInfo.pct.toFixed(2)}%`);
 
   /* 用户场景：BTN 33 面对 BB 3bet 到 12（100BB） */
@@ -1836,6 +1837,72 @@ Flop: [Ac5d9c]  BB bet 12.6`;
     return 'f=' + (t.fold * 100).toFixed(0) + '% c=' + (t.call * 100).toFixed(0) + '% r=' + (t.raise * 100).toFixed(0) + '%';
   })());
   ok('[V1.29] 跟注门槛物理口径仍为 29.5/103 ≈ 28.6%', Math.abs(need29 - 0.286) < 0.002, need29.toFixed(4));
+}
+
+/* ---------------- V1.30：位置范围预设审查 ---------------- */
+console.log('\n[V1.30] 位置范围预设（枪口收紧 / 庄位放宽）');
+{
+  // 以求解器真实口径统计宽度：matrixToCombos（w≥0.02 进池）÷ 1326
+  const pctOf = id => matrixToCombos(presetMatrix(id), [], 0.02, TOTAL_COMBOS).length / TOTAL_COMBOS * 100;
+
+  /* ① 标签诚实性：name 里写的百分比必须等于实际进池宽度。
+   * 旧表虚标严重（BTN 标 40% 实为 61.7%，BB 标 70% 实为 89.1%），用户据标签判断范围必然失真。 */
+  let worst = 0, worstId = '', worstClaim = 0, worstActual = 0;
+  for (const p of RANGE_PRESETS) {
+    if (p.id === 'all') continue;
+    const m = p.name.match(/(\d+)%/);
+    const claimed = m ? Number(m[1]) : NaN;
+    const actual = pctOf(p.id);
+    const d = Number.isFinite(claimed) ? Math.abs(claimed - actual) : 99;
+    if (d > worst) { worst = d; worstId = p.id; worstClaim = claimed; worstActual = actual; }
+  }
+  ok('[V1.30] 预设标签宽度 = 实际进池宽度（偏差 ≤1.5pp）', worst <= 1.5,
+    `${worstId} 标 ${worstClaim}% 实测 ${worstActual.toFixed(1)}%（偏差 ${worst.toFixed(1)}pp）`);
+
+  /* ② 位置序必须单调递增：枪口 < 中位 < 关位 < 大盲，且庄位宽于关位 */
+  const w = { utg: pctOf('utg'), hj: pctOf('hj'), co: pctOf('co'), btn: pctOf('btn'), sb: pctOf('sb') };
+  ok('[V1.30] 位置开池宽度单调递增 UTG < HJ < CO < BTN',
+    w.utg < w.hj && w.hj < w.co && w.co < w.btn,
+    `UTG ${w.utg.toFixed(1)}% < HJ ${w.hj.toFixed(1)}% < CO ${w.co.toFixed(1)}% < BTN ${w.btn.toFixed(1)}%`);
+
+  /* ③ 枪口必须够紧、庄位够宽（GTO 100BB 现金局参考区） */
+  ok('[V1.30] UTG 枪口落在 GTO 紧区（10%~16%）', w.utg >= 10 && w.utg <= 16, w.utg.toFixed(1) + '%');
+  ok('[V1.30] BTN 庄位落在 GTO 宽区（45%~55%）', w.btn >= 45 && w.btn <= 55, w.btn.toFixed(1) + '%');
+  ok('[V1.30] 枪口与庄位不同宽（旧 bug：UTG 被 fallback 成 BTN）', w.btn - w.utg > 25,
+    `BTN ${w.btn.toFixed(1)}% − UTG ${w.utg.toFixed(1)}% = ${(w.btn - w.utg).toFixed(1)}pp`);
+
+  /* ④ 位置 → 预设映射：9max UTG 与 6max CO 各自拿到对应档，不再一律回落到 btn */
+  const hh9 = `# PokerGTO HH v1
+Game: NLHE
+Stakes: SB=1 BB=2
+Table: 9max
+Hero: UTG [AsKd]
+Stacks: Hero=100 Villain=100 (BB)
+Preflop: UTG raise 5, UTG+1 fold, UTG+2 fold, LJ fold, HJ fold, CO fold, BTN call 5, SB fold, BB fold`;
+  const p9 = parseHH(hh9);
+  ok('[V1.30] 9max UTG 拿到枪口预设（不是 BTN）',
+    p9.hand.rangePresets.hero === 'utg' && p9.hand.rangePresets.villain === 'btn',
+    JSON.stringify(p9.hand.rangePresets));
+
+  const hh6co = `# PokerGTO HH v1
+Game: NLHE
+Stakes: SB=1 BB=2
+Table: 6max
+Hero: CO [AsKd]
+Stacks: Hero=100 Villain=100 (BB)
+Preflop: UTG fold, MP fold, CO raise 5, BTN call 5, SB fold, BB fold`;
+  const p6 = parseHH(hh6co);
+  ok('[V1.30] 6max CO 拿到关位预设', p6.hand.rangePresets.hero === 'co', JSON.stringify(p6.hand.rangePresets));
+
+  const hh6mp = `# PokerGTO HH v1
+Game: NLHE
+Stakes: SB=1 BB=2
+Table: 6max
+Hero: MP [AsKd]
+Stacks: Hero=100 Villain=100 (BB)
+Preflop: UTG fold, MP raise 5, CO fold, BTN call 5, SB fold, BB fold`;
+  const p6m = parseHH(hh6mp);
+  ok('[V1.30] 6max MP 拿到中位预设（hj 档）', p6m.hand.rangePresets.hero === 'hj', JSON.stringify(p6m.hand.rangePresets));
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);

@@ -1,7 +1,7 @@
 /* hand.js —— HH v1 牌谱解析、行动流状态机校验、决策点推导、序列化
  * 纯逻辑模块，无 DOM 依赖。
  */
-import { parseCard, parseCardList, cardStr, presetMatrix, emptyMatrix, handClassOfCards } from './cards.js?v=1.29.0';
+import { parseCard, parseCardList, cardStr, presetMatrix, emptyMatrix, handClassOfCards } from './cards.js?v=1.30.0';
 
 export const STREETS = ['PREFLOP', 'FLOP', 'TURN', 'RIVER'];
 export const POS6 = ['UTG', 'MP', 'CO', 'BTN', 'SB', 'BB'];
@@ -222,7 +222,21 @@ export function parseHH(text) {
   // HH v1 缺省 Villain 位置时按行动流推断，避免 Hero=BB 时两家位置冲突导致对手行动被判第三方
   hand.positions.villain = inferVillainPosition(hand, explicitVillain);
   // 位置变化后同步默认范围模板（Hero=BB → BB 防守，对手按开池理解）
-  const posPreset = p => ({ BB: 'bb', SB: 'bb', BTN: 'btn' })[p] || 'btn';
+  /* V1.30：按位置逐档映射。旧实现只认 BB/SB/BTN，其余位置一律 || 'btn'
+   * → 枪口位（UTG/MP/HJ/CO）默认范围 = 庄位 61.7%，于是同一手牌里 UTG 与 BTN 范围完全同宽，
+   * 枪口开得比庄位还宽，任何以此为前提的权益计算都偏松。
+   * 现在：UTG 系列 13% < LJ/MP/HJ 20% < CO 25% < SB 40% < BTN 50%，未知位置退到 CO（中位），
+   * 不再回落到最宽的庄位。 */
+  const posPreset = p => {
+    const k = String(p || '').toUpperCase();
+    if (k === 'BB') return 'bb';
+    if (k === 'SB') return 'sb';
+    if (k === 'BTN') return 'btn';
+    if (k === 'CO') return 'co';
+    if (k === 'HJ' || k === 'MP' || k === 'LJ') return 'hj';
+    if (k.startsWith('UTG')) return 'utg';
+    return 'co';
+  };
   hand.rangePresets.hero = posPreset(hand.positions.hero);
   hand.ranges.hero = presetMatrix(hand.rangePresets.hero);
   hand.rangePresets.villain = posPreset(hand.positions.villain);
