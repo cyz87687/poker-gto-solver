@@ -7,11 +7,11 @@
 import {
   matrixToCombos, comboEquityVsRange, bucketize, buildEquityMatrix,
   deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel, comboClass, comboStrength
-} from './cards.js?v=1.27.0';
-import { applyArchetypeToRange } from './range-by-action.js?v=1.27.0';
+} from './cards.js?v=1.28.0';
+import { applyArchetypeToRange } from './range-by-action.js?v=1.28.0';
 import {
   ARCHETYPE_PARAMS, rangeConditionParams, foldToRaiseByStreet, streetAdjustedRangeCondition
-} from './archetypes.js?v=1.27.0';
+} from './archetypes.js?v=1.28.0';
 
 export const N_BUCKETS = 10;
 /* V1.15：画像参数集中到 archetypes.js，solver-core 与范围派生层共用同一份口径 */
@@ -596,17 +596,29 @@ function buildRiverLesson(req, heroCombos, villainCombos, villainEq, board, rang
   const pairs = villainCombos.map((c, i) => ({ c, eq: villainEq[i] })).sort((a, b) => b.eq - a.eq);
   const nVal = Math.max(1, Math.round(n * rangeCond.betValueFrac));
   const nBluff = Math.max(0, Math.round(n * rangeCond.betBluffFrac));
+  /* V1.28：河牌教学分组同时标注「起手牌类别」与「当前牌面的实际成牌牌力」。
+   * 旧版只显示起手牌名（如 J2s / Q6s），在三梅花牌面 Ac5d9c7c2h 上，
+   * Jc2c/Qc6c 实际是同花（真 nuts），却被读成「J2 垃圾牌也在价值区」。
+   * 现用 eval7 类别给每个分组补 madeHand 字段（同花/顺子/两对/一对/高张…），
+   * UI 同显两者，避免把成牌强牌误判为范围过宽。求解与切分逻辑完全不动。 */
+  const MADE_LABELS = ['高张', '一对', '两对', '三条', '顺子', '同花', '葫芦', '四条', '同花顺'];
+  const madeOf = c => {
+    const sc = Math.floor(eval7([...board, c[0], c[1]]) / (15 ** 5));
+    return MADE_LABELS[sc] || ('类别' + sc);
+  };
   const classify = (list, kind) => {
     const byCls = new Map();
     list.forEach(x => {
       const label = classLabel(...comboClassIndices(x.c[0], x.c[1]));
-      if (!byCls.has(label)) byCls.set(label, { label, kind, n: 0, eqSum: 0, examples: [], hi: -Infinity, lo: Infinity });
-      const g = byCls.get(label);
+      const made = madeOf(x.c);
+      const key = label + '|' + made;
+      if (!byCls.has(key)) byCls.set(key, { label, made, kind, n: 0, eqSum: 0, examples: [], hi: -Infinity, lo: Infinity });
+      const g = byCls.get(key);
       g.n++; g.eqSum += x.eq; g.hi = Math.max(g.hi, x.eq); g.lo = Math.min(g.lo, x.eq);
       if (g.examples.length < 4) g.examples.push(cardStr(x.c[0]) + cardStr(x.c[1]));
     });
     return [...byCls.values()].map(g => ({
-      label: g.label, kind: g.kind, combos: g.n,
+      label: g.label, madeHand: g.made, kind: g.kind, combos: g.n,
       eq: Math.round(g.eqSum / g.n * 1000) / 1000,
       examples: g.examples
     })).sort((a, b) => b.eq - a.eq);

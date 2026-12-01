@@ -1,22 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.27.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.28.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.27.0';
+} from './hand.js?v=1.28.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.27.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.27.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.27.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.27.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.27.0';
-import { rangesForDecision } from './range-by-action.js?v=1.27.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.27.0';
+} from './db.js?v=1.28.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.28.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass } from './freq-view.js?v=1.28.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.28.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.28.0';
+import { rangesForDecision } from './range-by-action.js?v=1.28.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.28.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -102,7 +102,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.27.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.28.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -636,9 +636,12 @@ function liveWhyHtml(r, req, actsIn = null) {
   const secondTag = second && second.ev > rec.ev ? 'EV 更高' : '次优';
   lines.push(`推荐「${esc(rec.label)}」（频率 ${pctText(rec.freq)}）：EV ${rec.ev >= 0 ? '+' : ''}${fmt(rec.ev)} BB${second ? `；${secondTag}「${esc(second.label)}」（频率 ${pctText(second.freq)}）EV ${second.ev >= 0 ? '+' : ''}${fmt(second.ev)} BB` : ''}。`);
   const toCall = Math.max(0, Number(req.facingBet) || 0);
+  // V1.28：req.pot 是「对手下注后、你跟注前」的底池（已含对手下注），
+  // 旧文案写成「跟注 X 可争夺 pot BB」容易被读成争夺额=pot，与门槛 toCall/(pot+toCall) 自相矛盾。
+  // 正确口径：底池 pot（含对手下注）+ 你的跟注 toCall = 争夺总额，门槛 = toCall / 争夺总额。
   const pot = Math.max(0.1, Number(req.pot) || 0.1);
   const needPct = toCall > 0 ? toCall / (pot + toCall) : null;
-  if (needPct != null) lines.push(`底池赔率：跟注 ${fmt(toCall, 1)} BB 可争夺 ${fmt(pot, 1)} BB 底池，所需权益约 ${(needPct * 100).toFixed(0)}%。`);
+  if (needPct != null) lines.push(`底池赔率：底池 ${fmt(pot, 1)} BB（含对手下注），跟注 ${fmt(toCall, 1)} BB 争夺 ${fmt(pot + toCall, 1)} BB，所需权益约 ${(needPct * 100).toFixed(1)}%。`);
   if (r.focus && Number.isFinite(r.focus.equityVsVillainRange)) {
     const eq = r.focus.equityVsVillainRange * 100;
     const verdict = needPct != null
@@ -717,7 +720,8 @@ function riverLessonHtml(r) {
   const eqPct = L.heroEquity != null ? (L.heroEquity * 100).toFixed(1) : '—';
   const needPct = (L.needPct * 100).toFixed(1);
   const mdfPct = (L.mdf * 100).toFixed(1);
-  const fmtGroup = g => `<span class="lesson-combo" title="权益 ${(g.eq * 100).toFixed(1)}%">${esc(g.label)}<em>${g.combos}</em></span>`;
+  // V1.28：同显起手牌类别与当前牌面的实际成牌牌力，避免 J2s/Q6s 被误读成垃圾牌。
+  const fmtGroup = g => `<span class="lesson-combo" title="${esc(g.madeHand || g.label)} · 权益 ${(g.eq * 100).toFixed(1)}% · 例 ${esc((g.examples || []).join(' '))}">${esc(g.label)}${g.madeHand ? `<b class="made-tag">${esc(g.madeHand)}</b>` : ''}<em>${g.combos}</em></span>`;
   const valueHtml = L.value.slice(0, 8).map(fmtGroup).join('');
   const bluffHtml = L.bluff.slice(0, 8).map(fmtGroup).join('') || '<span class="tiny muted">该画像下诈唬组合极少</span>';
   // V1.18.1：这里的权益必须是对「对手下注范围」的权益，不是对全范围。
@@ -762,7 +766,7 @@ function riverLessonHtml(r) {
     <div class="lesson-sec"><b>③ 对手下注范围拆解</b>
       <div><span class="lesson-tag val">价值区 · ${L.valueCombos} 组合</span>${valueHtml}</div>
       <div style="margin-top:5px"><span class="lesson-tag bluf">诈唬区 · ${L.bluffCombos} 组合</span>${bluffHtml}</div>
-      <div class="tiny muted" style="margin-top:6px">数字 = 该手牌类别的组合数；按河牌穷举权益从高到低切分：价值区取前 ${(L.valueFrac * 100).toFixed(0)}%、诈唬区取后 ${(L.bluffFrac * 100).toFixed(0)}%。悬停看权益。</div>
+      <div class="tiny muted" style="margin-top:6px">数字 = 该类别组合数；<b>粗体</b>为当前牌面的实际成牌牌力（如三梅花面上 J2s 实为同花，不是垃圾牌）；按河牌穷举权益从高到低切分：价值区取前 ${(L.valueFrac * 100).toFixed(0)}%、诈唬区取后 ${(L.bluffFrac * 100).toFixed(0)}%。悬停看权益与具体花色。</div>
     </div>
     <div class="lesson-sec"><b>④ 面对 TAG / LAG 的频率调整</b><div>${archLine}</div></div>
   </div>`;
@@ -981,7 +985,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.27.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.28.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -2372,9 +2376,9 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.27.0 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.28.0 · 翻前 / 翻后';
   render();
-  // V1.27.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
+  // V1.28.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。
   // 关键：seed 模块 276KB 动态 import 不能阻塞首屏 render —— 否则「新建复盘」向导的初始化
   // 会被推迟到 import 完成，测试/用户在此窗口内的操作会丢失。故放在 render 之后异步执行；

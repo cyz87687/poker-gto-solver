@@ -124,6 +124,7 @@ tr:last-child td{border-bottom:0}
 .river-lesson.lesson-empty .lesson-sec{background:var(--surface-1)}
 .lesson-combo{display:inline-flex;align-items:center;gap:3px;margin:2px 4px 2px 0;padding:2px 6px;border:1px solid var(--line);border-radius:4px;font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .lesson-combo em{font-style:normal;color:var(--text-3);font-size:10px}
+.lesson-combo .made-tag{font-weight:600;color:var(--up,#b3261e);font-size:10px;font-family:inherit}
 .lesson-tag{display:inline-flex;align-items:center;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;margin-right:6px}
 .lesson-tag.val{background:#f6d4d4;color:#b3261e}
 .lesson-tag.bluf{background:#d9e7cf;color:#3a6b22}

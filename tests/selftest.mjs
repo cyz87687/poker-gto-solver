@@ -1695,5 +1695,60 @@ console.log('\n[V1.27] 解算不再读取历史缓存结果');
   ok('[V1.27] jobCacheKey 仅保留为 job 元数据键', typeof dbMod.jobCacheKey === 'function');
 }
 
+console.log('\n[V1.28] 赔率口径自洽 + 河牌范围拆解标注实际成牌牌力');
+{
+  /* 老大质疑：底池/赔率算错、对手范围拆解为何有 J2s/34s（疑似范围过宽）。
+   * 核实结论：数值全对（pot=73.5, bet=29.5, 争夺 103.0, 门槛 28.6%, eqCall 28.8%），
+   * 缺陷在展示层：① 旧赔率文案「可争夺 pot BB」与门槛分母不一致；
+   * ② 河牌教学只用起手牌类别标注，三梅花面上 J2s/Q6s 实为同花却被读成垃圾牌。 */
+  const HH28 = `# PokerGTO HH v1
+Game: NLHE
+Stakes: SB=1 BB=2
+Table: 9max
+Hero: BTN [AsJs]
+Stacks: Hero=100 Villain=100 (BB)
+Preflop:  BTN raise 3.5, CO call 3.5
+Flop: [Ac5d9c]  CO bet 5.4, BTN call 5.4
+Turn: [Ac5d9c7c]  CO bet 12.6, BTN call 12.6
+River: [Ac5d9c7c2h]  CO bet 29.5`;
+  const h28 = parseHH(HH28).hand, i28 = pendingHeroDecision(h28).index, s28 = deriveState(h28, i28);
+  ok('[V1.28] 牌谱底池/下注解析正确（73.5 / 29.5）',
+    near(s28.pot, 73.5, 0.2) && near(s28.facingBet, 29.5, 0.01),
+    `pot=${s28.pot} facing=${s28.facingBet}`);
+  const need28 = s28.facingBet / (s28.pot + s28.facingBet);
+  ok('[V1.28] 抓诈门槛 = 跟注/(底池+跟注) ≈ 28.6%',
+    near(need28, 0.286, 0.005), 'need=' + (need28 * 100).toFixed(1) + '%');
+  const rg28 = rangesForDecision(h28, i28, { mode: 'gto', archetype: 'tag', intensity: 1, stackBB: s28.rem.hero });
+  const r28 = solveCore({
+    board: s28.board, heroCards: h28.heroCards, villainCards: [], deadCards: [],
+    heroRange: rg28.hero, villainRange: rg28.villain,
+    heroGateRange: rg28.heroGate ? rg28.heroGate.matrix : null,
+    villainRangeLocked: rg28.villainLevel > 0, villainRangePreNarrowed: rg28.widthInfo != null, rangeWidthInfo: rg28.widthInfo,
+    oppStack: s28.rem.villain, pot: s28.pot, stack: s28.stack, facingBet: s28.facingBet,
+    heroOOP: s28.heroOOP, oppChecked: s28.oppChecked, sizes: h28.sizes, allowCheckRaise: h28.allowCheckRaise,
+    preset: 'fast', mode: 'gto', archetype: 'tag', intensity: 1, iterations: 8000
+  });
+  const L28 = r28.lesson, c28 = r28.focus.conditional;
+  ok('[V1.28] lesson 赔率/门槛自洽（底池73.5、下注29.5、争夺103.0、门槛28.6%）',
+    L28 && near(L28.pot, 73.5, 0.2) && near(L28.bet, 29.5, 0.01)
+      && near(L28.needPct, 29.5 / (73.5 + 29.5), 1e-3),
+    L28 ? `pot=${L28.pot} bet=${L28.bet} need=${L28.needPct}` : 'no lesson');
+  ok('[V1.28] 对下注范围权益 28.8% ≥ 门槛 28.6% → 跟注为正 EV、高频跟注',
+    c28 && near(c28.eqCall, 0.288, 0.02) && c28.eqCall >= need28 - 0.01
+      && L28.bluffCatchOk === true,
+    c28 ? `eqCall=${c28.eqCall} need=${need28.toFixed(3)}` : 'no conditional');
+  ok('[V1.28] J2s/Q6s 标注实际成牌牌力=同花（三梅花面，非垃圾牌）',
+    L28 && L28.value.some(g => g.label === 'J2s' && g.madeHand === '同花' && g.eq > 0.9)
+      && L28.value.some(g => g.label === 'Q6s' && g.madeHand === '同花' && g.eq > 0.9));
+  ok('[V1.28] 每组拆解均带 madeHand 字段（无起手牌名裸奔）',
+    L28 && L28.value.concat(L28.bluff).every(g => typeof g.madeHand === 'string' && g.madeHand.length > 0));
+  ok('[V1.28] 34s 不在该牌谱对手价值区（老大记忆中的 34s 实未出现）',
+    L28 && !L28.value.concat(L28.bluff).some(g => g.label === '34s'));
+  // 赔率文案口径（纯函数级：验证 app.js 文案模板的争夺额 = pot + facing）
+  const appSrc = await (await import('node:fs/promises')).readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  ok('[V1.28] 赔率文案改为「底池 pot + 跟注 toCall = 争夺 pot+toCall」口径',
+    appSrc.includes('争夺 ${fmt(pot + toCall, 1)} BB') && !appSrc.includes('可争夺 ${fmt(pot, 1)} BB 底池'));
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);
 if (fail) process.exit(1);
