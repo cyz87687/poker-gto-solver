@@ -1625,5 +1625,58 @@ console.log('\n[V1.25] 显式「同步到云端」：先上传 → 后拉取 →
   }
 }
 
+console.log('\n[V1.26] 河牌下注范围按实际成牌牌力条件化（三枪 donk 顶对决策修正）');
+{
+  /* 用户牌谱：BTN AcJc vs BB 三枪 donk，河牌 As5c7s3sKd 面对 18.8BB。
+   * V1.25 用起手牌强度切下注范围，betValueFrac+betBluffFrac=1 覆盖全部类别 →
+   * betSet 退化为全范围 → eqCall 虚高到 83.9% → 全下 54.7% / 跟注 0%（反常识）。
+   * V1.26 河牌按实际牌力取「两对+ 价值 + 底池赔率配比高张诈唬」，
+   * 顶对 AJ 面对重价值范围应为 fold/call 混合、绝不全下。 */
+  const HH26 = `# PokerGTO HH v1
+Game: NLHE
+Stakes: SB=1 BB=2
+Table: 6max
+Hero: BTN [AcJc]
+Stacks: Hero=100 Villain=100 (BB)
+Preflop:  BTN raise 3.5, BB call 2.5
+Flop: [As5c7s]  BB bet 3.5, BTN call 3.5
+Turn: [As5c7s3s]  BB bet 7.0, BTN call 7.0
+River: [As5c7s3sKd]  BB bet 18.8`;
+  const { hand: h26 } = parseHH(HH26);
+  const idx26 = pendingHeroDecision(h26).index;
+  const st26 = deriveState(h26, idx26);
+  const rg26 = rangesForDecision(h26, idx26, { mode: 'gto', archetype: 'tag', intensity: 1, stackBB: st26.rem.hero });
+  const r26 = solveCore({
+    board: st26.board, heroCards: h26.heroCards, villainCards: [], deadCards: [],
+    heroRange: rg26.hero, villainRange: rg26.villain,
+    heroGateRange: rg26.heroGate ? rg26.heroGate.matrix : null,
+    villainRangeLocked: rg26.villainLevel > 0,
+    villainRangePreNarrowed: rg26.widthInfo != null,
+    rangeWidthInfo: rg26.widthInfo, oppStack: st26.rem.villain,
+    pot: st26.pot, stack: st26.stack, facingBet: st26.facingBet,
+    heroOOP: st26.heroOOP, oppChecked: st26.oppChecked,
+    sizes: h26.sizes, allowCheckRaise: h26.allowCheckRaise, preset: 'fast',
+    mode: 'gto', archetype: 'tag', intensity: 1, iterations: 12000
+  });
+  const f26 = r26.focus, c26 = f26.conditional;
+  const freq26 = t => (f26.strategy.find(a => a.type === t)?.freq || 0);
+  const three26 = threeWay(f26.strategy);
+  ok('[V1.26] 河牌三枪 donk：对手下注范围收窄（非全范围）',
+    c26 && c26.betCombos > 0 && c26.betCombos < 150, 'betCombos=' + (c26 && c26.betCombos));
+  ok('[V1.26] AJ 对下注范围权益落到抓诈门槛附近（< 0.45，非虚高的 0.84）',
+    c26 && c26.eqCall < 0.45, 'eqCall=' + (c26 && c26.eqCall));
+  ok('[V1.26] 顶对 AJ 不再全下（raise 频率 < 0.05）',
+    three26.raise < 0.05, 'raise=' + (three26.raise * 100).toFixed(1) + '%');
+  ok('[V1.26] 决策为 fold/call 混合（两者均 ≥ 0.1）',
+    freq26('FOLD') >= 0.1 && freq26('CALL') >= 0.1,
+    `fold=${(freq26('FOLD') * 100).toFixed(1)}% call=${(freq26('CALL') * 100).toFixed(1)}%`);
+  ok('[V1.26] 跟注 EV 与底池赔率自洽（|EV| 小于 2BB，刀锋边缘）',
+    c26 && Math.abs(c26.evs[f26.strategy.findIndex(a => a.type === 'CALL')]) < 2,
+    'callEV=' + (c26 && c26.evs[f26.strategy.findIndex(a => a.type === 'CALL')]));
+  ok('[V1.26] 对手响应概率和 foldP+callP+rrP ≈ 1（弃牌率无重复计数）',
+    c26 && c26.evParts && near(c26.evParts.foldP + c26.evParts.callP + c26.evParts.rrP, 1, 0.02),
+    c26 && c26.evParts ? `${c26.evParts.foldP}+${c26.evParts.callP}+${c26.evParts.rrP}` : '');
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);
 if (fail) process.exit(1);

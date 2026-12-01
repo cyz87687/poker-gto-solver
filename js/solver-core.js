@@ -7,11 +7,11 @@
 import {
   matrixToCombos, comboEquityVsRange, bucketize, buildEquityMatrix,
   deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel, comboClass, comboStrength
-} from './cards.js?v=1.25.0';
-import { applyArchetypeToRange } from './range-by-action.js?v=1.25.0';
+} from './cards.js?v=1.26.0';
+import { applyArchetypeToRange } from './range-by-action.js?v=1.26.0';
 import {
   ARCHETYPE_PARAMS, rangeConditionParams, foldToRaiseByStreet, streetAdjustedRangeCondition
-} from './archetypes.js?v=1.25.0';
+} from './archetypes.js?v=1.26.0';
 
 export const N_BUCKETS = 10;
 /* V1.15：画像参数集中到 archetypes.js，solver-core 与范围派生层共用同一份口径 */
@@ -935,23 +935,55 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
      *   价值带 = 最强的 nValCls 个类别；诈唬带 = 最弱的 nBluffCls 个类别；中间段 = 不下注的手。
      *   类别级切分保证不会出现「半个 QQ 类别」这种任意截断。
      */
-    const clsMap = new Map();
-    for (const c of vc) {
-      const cls = comboClass(c[0], c[1]);
-      const key = cls[0] + '-' + cls[1];
-      let g = clsMap.get(key);
-      if (!g) { g = { key, cls, s: comboStrength(c[0], c[1]), combos: [] }; clsMap.set(key, g); }
-      g.combos.push(c);
+    /* V1.26：河牌「按实际成牌牌力」条件化对手下注范围。
+     *  V1.22 的类别级切分用 comboStrength（起手牌强弱）在河牌上严重错位：
+     *    牌面 As5c7s3sKd，起手牌 53 是两对、起手牌 AK 只是一对 A；
+     *    且 GTO 的 betValueFrac(0.75)+betBluffFrac(0.25)=1 让两带覆盖全部起手牌类别，
+     *    betSet 退化为对手全范围 → AJ 顶对 eqCall 被高估到 83.9%，
+     *    推出「全下 54.7% / 跟注 0%」的反常识结论。
+     *  物理口径（仅河牌 + GTO + 对手未加注的全范围时启用）：
+     *    价值带 = 两对及以上（eval7 实际成牌类别 ≥ 2）；
+     *    诈唬带 = 最弱高张，按底池赔率 bluff/(value+bluff)=facing/(pot+facing) 配比；
+     *    中间段（一对，含弱 A）视为过牌/跟注段，不进入下注范围。
+     *  剥削模式与「对手已加注的收窄范围」保留 V1.22 画像口径（其价值/诈唬系数显式 <1，
+     *  且其窄范围已含位置/加注档信息，无需按牌力二次收窄）。
+     */
+    const catOf = c => Math.floor(eval7([...board, c[0], c[1]]) / (15 ** 5));
+    const riverFullRange = board.length >= 5 && !req.villainRangeLocked
+      && !req.villainRangePreNarrowed && !req.rangeWidthInfo
+      && String(req.mode || 'gto').toLowerCase() !== 'exploit';
+    let betSet;
+    if (riverFullRange) {
+      const valueCombos = vc.filter(c => catOf(c) >= 2);
+      const bluffPool = vc.filter(c => catOf(c) === 0)
+        .sort((a, b) => eval7([...board, a[0], a[1]]) - eval7([...board, b[0], b[1]]));
+      const bluffRatio = clamp(facing / Math.max(1e-6, pot + facing), 0, 0.45);
+      const nBluff = valueCombos.length
+        ? Math.max(1, Math.round(valueCombos.length * bluffRatio / Math.max(1e-6, 1 - bluffRatio))) : 0;
+      const keys = new Set();
+      for (const c of valueCombos) keys.add(c[0] * 1000 + c[1]);
+      for (const c of bluffPool.slice(0, nBluff)) keys.add(c[0] * 1000 + c[1]);
+      betSet = vc.filter(c => keys.has(c[0] * 1000 + c[1]))
+        .sort((a, b) => eval7([...board, b[0], b[1]]) - eval7([...board, a[0], a[1]]));
+    } else {
+      const clsMap = new Map();
+      for (const c of vc) {
+        const cls = comboClass(c[0], c[1]);
+        const key = cls[0] + '-' + cls[1];
+        let g = clsMap.get(key);
+        if (!g) { g = { key, cls, s: comboStrength(c[0], c[1]), combos: [] }; clsMap.set(key, g); }
+        g.combos.push(c);
+      }
+      const clsList = [...clsMap.values()].sort((a, b) => b.s - a.s);
+      const nCls = clsList.length;
+      const nValCls = Math.max(1, Math.min(nCls, Math.round(nCls * rc.betValueFrac)));
+      const nBluffCls = Math.max(1, Math.min(nCls, Math.round(nCls * rc.betBluffFrac)));
+      const betKeys = new Set();
+      for (const g of clsList.slice(0, nValCls)) for (const c of g.combos) betKeys.add(c[0] * 1000 + c[1]);
+      for (const g of clsList.slice(-nBluffCls)) for (const c of g.combos) betKeys.add(c[0] * 1000 + c[1]);
+      betSet = vc.filter(c => betKeys.has(c[0] * 1000 + c[1]))
+        .sort((a, b) => comboStrength(b[0], b[1]) - comboStrength(a[0], a[1]));
     }
-    const clsList = [...clsMap.values()].sort((a, b) => b.s - a.s);
-    const nCls = clsList.length;
-    const nValCls = Math.max(1, Math.min(nCls, Math.round(nCls * rc.betValueFrac)));
-    const nBluffCls = Math.max(1, Math.min(nCls, Math.round(nCls * rc.betBluffFrac)));
-    const betKeys = new Set();
-    for (const g of clsList.slice(0, nValCls)) for (const c of g.combos) betKeys.add(c[0] * 1000 + c[1]);
-    for (const g of clsList.slice(-nBluffCls)) for (const c of g.combos) betKeys.add(c[0] * 1000 + c[1]);
-    const betSet = vc.filter(c => betKeys.has(c[0] * 1000 + c[1]))
-      .sort((a, b) => comboStrength(b[0], b[1]) - comboStrength(a[0], a[1]));
     // 继续范围（旧口径兜底，仅当动作集里没有加注/全下时用于汇报 eqCont）
     const nCont = Math.max(1, Math.round(betSet.length * (rc.contTopFrac || 0.6)));
     const contSet = betSet.slice(0, nCont);
@@ -1056,7 +1088,11 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
       const callCombos = callSet.concat(keptMarginal);
       const n = betSet.length || 1;
       // 弃牌 = 价格不划算的组合 + 临界但风格放弃的组合
-      const foldP = Math.min(1, (betSet.length - callCombos.length - rrSet.length + droppedMarginal) / n);
+      // V1.26 修正：betSet − callCombos − rrSet 已包含被风格放弃的临界组合
+      //   (droppedMarginal 是 marginal 的子集，而 callCombos 只含 keptMarginal)，
+      //   再加一次 droppedMarginal 会让 foldP+callP+rrP > 1（实测 1.092），
+      //   直接虚高加注/全下的弃牌收益分支。
+      const foldP = clamp((betSet.length - callCombos.length - rrSet.length) / n, 0, 1);
       const callP = callCombos.length / n;
       const rrP = rrSet.length / n;
       const eqCont = callCombos.length ? comboEquityVsRange(hc, callCombos, board, 2048, mulberry32(777)) : 0;
