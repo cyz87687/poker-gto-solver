@@ -19,8 +19,8 @@
  * 设计约束：仅用于本次求解；不写回 hand.ranges，不改动 IndexedDB 已录数据。
  * Hero 手牌已知，其范围保持原样，避免手牌条件频率因手牌被排除而退化。
  */
-import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength } from './cards.js?v=1.28.0';
-import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.28.0';
+import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength } from './cards.js?v=1.29.0';
+import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.29.0';
 
 /** 52 choose 2 —— 全范围组合总数，宽度百分比以此为分母 */
 export const TOTAL_COMBOS = 1326;
@@ -309,6 +309,88 @@ export function targetWidthPct(info, opts = {}) {
   return { pct, basePct: base, f, styleWidth, openRel, raiseRel };
 }
 
+/* ---------------- V1.29：冷跟注（cold call）范围 ---------------- */
+/**
+ * 背景（老大指出「CO 冷跟注 BTN open 怎么会有 J2s」后的真实缺陷）：
+ * 旧实现只对「加注方」派生范围（preflopRaiseChain 只看 RAISE_TO/ALLIN/BET）。
+ * 对手若只是 CALL，tier=null → widthInfo=null → 直接使用位置预设矩阵，
+ * 而 posPreset 只映射 BB/SB/BTN，其余位置（含 CO）全部 fallback 到 'btn'
+ * → CO 的「冷跟注范围」被当成 BTN 开池 62%（826 组合），J2s 权重 0.455 直接进池。
+ *
+ * 物理口径：冷跟注范围用于「翻前没有加注、只是跟了别人开池」的对手。
+ * 锚点取 BTN 冷跟注 CO 开池 ≈ 12%（有位置、无身后压力）。
+ *   L1 跟注方位置：越靠后越宽（有位置优势）；BB 因有底池赔率与关池特性显著更宽
+ *   L2 开池方位置：开池越早范围越强 → 冷跟注越窄
+ *   L3 结构修正：复用开池尺寸/后手深度阶梯
+ * 夹紧 [3, 55]，避免画像放宽后爆表。
+ */
+const COLDCALL_ANCHOR_PCT = 12;
+const F_COLDCALL_POS = { UTG: 0.62, LJ: 0.68, HJ: 0.74, MP: 0.72, CO: 0.85, BTN: 1.00, SB: 0.88, BB: 3.30 };
+const F_COLDCALL_OPENER = { EP: 0.85, CO: 0.96, BTN: 1.00, SB: 1.05 };
+const COLDCALL_CLAMP = [3, 55];
+
+/**
+ * 判断对手是否为「翻前冷跟注方」：对手有 CALL 动作，且自身没有任何加注。
+ * 返回开池信息（供宽度派生），否则 null。
+ */
+export function preflopCallerInfo(hand, side, decisionIndex = Infinity) {
+  const actions = (hand && hand.actions) || [];
+  const target = String(side || 'villain').toLowerCase();
+  const n = Math.max(0, Math.min(Number(decisionIndex) === Infinity ? actions.length : Number(decisionIndex), actions.length));
+  let called = false, raised = false, openerAmount = 0;
+  let highest = Number(hand?.stakes?.sb) || 1;
+  let opener = null;
+  for (let i = 0; i < n; i++) {
+    const a = actions[i];
+    if (String(a.street).toUpperCase() !== 'PREFLOP') continue;
+    const u = actorSide(hand, a);
+    const amt = Number(a.amountBB) || 0;
+    if (a.type === 'RAISE_TO' || a.type === 'ALLIN' || a.type === 'BET') {
+      if (amt <= highest + 1e-6) continue;
+      if (u === target) raised = true;
+      else if (!opener) opener = { side: u, amountBB: amt, actor: a.actor };
+      highest = amt;
+    } else if (a.type === 'CALL' && u === target) {
+      called = true;
+    }
+  }
+  if (!called || raised || !opener) return null;
+  return { opener, openerPos: sidePos(hand, opener.side), responderPos: sidePos(hand, target), callAmountBB: 0 };
+}
+
+/** 冷跟注目标宽度（绝对全范围 %） */
+export function targetColdCallPct(info, opts = {}) {
+  const bb = Number(opts.bb) || 2;
+  const styleWidth = Number(opts.styleWidth) || 1;
+  const openRel = (Number(info.opener?.amountBB) || 0) / bb;
+  const stackBB = Number(opts.stackBB) || 0;
+  const base = clamp(
+    COLDCALL_ANCHOR_PCT * (F_COLDCALL_POS[RESPONDER_CLASS[info.responderPos]] ?? 0.85)
+      * (F_COLDCALL_OPENER[OPENER_CLASS[info.openerPos]] ?? 1),
+    COLDCALL_CLAMP[0], COLDCALL_CLAMP[1]);
+  const f = stepF(OPEN_SIZE_F, openRel) * stepF(STACK_F, stackBB);
+  const pct = clamp(base * f * styleWidth, COLDCALL_CLAMP[0], COLDCALL_CLAMP[1]);
+  return { pct, basePct: base, f, styleWidth, openRel, raiseRel: 0 };
+}
+
+/** 为冷跟注方派生范围；返回 null 表示对手不是冷跟注方。 */
+export function buildColdCallRangeMatrix(hand, decisionIndex = Infinity, opts = {}) {
+  const info = preflopCallerInfo(hand, opts.side || 'villain', decisionIndex);
+  if (!info) return null;
+  const base = hand?.ranges?.villain || null;
+  if (!base) return null;
+  const presetCombos = matrixToCombos(base, [], 0.02, TOTAL_COMBOS).length;
+  if (!presetCombos) return null;
+  const t = targetColdCallPct(info, { bb: hand?.stakes?.bb, stackBB: opts.stackBB, styleWidth: opts.styleWidth });
+  const targetCombos = Math.max(1, Math.round(t.pct / 100 * TOTAL_COMBOS));
+  if (targetCombos >= presetCombos) return null; // 预设已比目标更窄 → 无需收窄
+  const matrix = narrowRangeTop(base, targetCombos / presetCombos);
+  return {
+    matrix, info, target: t, targetCombos, presetCombos,
+    actualCombos: matrixToCombos(matrix, [], 0.02, TOTAL_COMBOS).length
+  };
+}
+
 /**
  * 为本次求解派生最终对手范围（绝对宽度口径）。
  * 返回 null 表示「无需收窄」（对手不是再加注方 / 无加注）。
@@ -345,7 +427,14 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
   const level = preflopRaiseLevel(hand, 'villain', decisionIndex);
   const mode = String(opts.mode || 'gto').toLowerCase();
   const styleWidth = mode === 'exploit' ? archetypeWidth(opts.archetype, opts.intensity) : 1;
-  const built = buildPreflopRangeMatrix(hand, decisionIndex, { side: 'villain', styleWidth, stackBB: opts.stackBB });
+  const sizeOpts = { side: 'villain', styleWidth, stackBB: opts.stackBB };
+  // V1.29：先按「加注方」派生；若不是加注方但翻前冷跟注，则按冷跟注口径收窄
+  let built = buildPreflopRangeMatrix(hand, decisionIndex, sizeOpts);
+  let kind = built ? 'raise' : null;
+  if (!built) {
+    built = buildColdCallRangeMatrix(hand, decisionIndex, sizeOpts);
+    if (built) kind = 'coldcall';
+  }
   const heroGate = heroGateRangeMatrix(hand, decisionIndex);
   if (!built) {
     return {
@@ -355,9 +444,11 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
   }
   const t = built.target;
   const info = built.info;
-  const head = info.tier === 2
-    ? `对手 ${info.openerPos} 开池（${t.openRel.toFixed(2)}x）`
-    : `对手 ${info.tierLabel}（对 ${info.openerPos} ${t.openRel.toFixed(2)}x 开池）`;
+  const head = kind === 'coldcall'
+    ? `对手 ${info.openerPos} 开池（${t.openRel.toFixed(2)}x）· 冷跟注`
+    : info.tier === 2
+      ? `对手 ${info.openerPos} 开池（${t.openRel.toFixed(2)}x）`
+      : `对手 ${info.tierLabel}（对 ${info.openerPos} ${t.openRel.toFixed(2)}x 开池）`;
   const note = `${head}· 范围收窄至全范围 ${t.pct.toFixed(1)}%`
     + `（GTO 基准 ${t.basePct.toFixed(1)}% × 结构修正 ${t.f.toFixed(2)} × 风格 ×${t.styleWidth.toFixed(2)}）`
     + `· 实际 ${built.actualCombos} 组合 / ${TOTAL_COMBOS}`;
@@ -366,7 +457,10 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
     fraction: built.targetCombos / built.presetCombos,
     note, widthInfo: {
       pct: t.pct, basePct: t.basePct, styleWidth: t.styleWidth, f: t.f,
-      tier: info.tierLabel, tierCode: info.tier, chainIndex: info.chainIndex,
+      tier: kind === 'coldcall' ? '冷跟注' : info.tierLabel,
+      tierCode: kind === 'coldcall' ? 1 : info.tier,
+      chainIndex: kind === 'coldcall' ? 1 : info.chainIndex,
+      kind,
       openerPos: info.openerPos, responderPos: info.responderPos,
       openRel: t.openRel, raiseRel: t.raiseRel,
       targetCombos: built.targetCombos, actualCombos: built.actualCombos, totalCombos: TOTAL_COMBOS

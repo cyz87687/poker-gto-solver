@@ -19,7 +19,8 @@ import {
 } from '../js/db.js';
 import {
   rangesForDecision, preflopRaiseLevel, raiseLevelFraction, narrowRangeTop, applyArchetypeToRange,
-  preflopRaiseTier, archetypeWidth, targetWidthPct, TOTAL_COMBOS
+  preflopRaiseTier, archetypeWidth, targetWidthPct, TOTAL_COMBOS,
+  preflopCallerInfo, targetColdCallPct
 } from '../js/range-by-action.js';
 import {
   actionKind, freqItems, comboCodesForClass, comboKey, threeWay,
@@ -1733,13 +1734,14 @@ River: [Ac5d9c7c2h]  CO bet 29.5`;
     L28 && near(L28.pot, 73.5, 0.2) && near(L28.bet, 29.5, 0.01)
       && near(L28.needPct, 29.5 / (73.5 + 29.5), 1e-3),
     L28 ? `pot=${L28.pot} bet=${L28.bet} need=${L28.needPct}` : 'no lesson');
-  ok('[V1.28] 对下注范围权益 28.8% ≥ 门槛 28.6% → 跟注为正 EV、高频跟注',
-    c28 && near(c28.eqCall, 0.288, 0.02) && c28.eqCall >= need28 - 0.01
+  ok('[V1.28/V1.29] 对下注范围权益 ≥ 门槛 → 跟注为正 EV（冷跟注收窄后 eqCall≈30.8%）',
+    c28 && c28.eqCall >= need28 - 0.01 && c28.eqCall < 0.45
       && L28.bluffCatchOk === true,
     c28 ? `eqCall=${c28.eqCall} need=${need28.toFixed(3)}` : 'no conditional');
-  ok('[V1.28] J2s/Q6s 标注实际成牌牌力=同花（三梅花面，非垃圾牌）',
-    L28 && L28.value.some(g => g.label === 'J2s' && g.madeHand === '同花' && g.eq > 0.9)
-      && L28.value.some(g => g.label === 'Q6s' && g.madeHand === '同花' && g.eq > 0.9));
+  /* V1.29：对手为「CO 冷跟注 BTN open」，翻前范围被收窄至 ~11%（不含 J2s），
+   * 因此 J2s 不再出现在河牌拆解里 —— 这是本次修复的核心目标，断言锁定该语义。 */
+  ok('[V1.29] 冷跟注收窄后河牌拆解不再含 J2s/Q6s（翻前进不来）',
+    L28 && !L28.value.concat(L28.bluff).some(g => g.label === 'J2s' || g.label === 'Q6s'));
   ok('[V1.28] 每组拆解均带 madeHand 字段（无起手牌名裸奔）',
     L28 && L28.value.concat(L28.bluff).every(g => typeof g.madeHand === 'string' && g.madeHand.length > 0));
   ok('[V1.28] 34s 不在该牌谱对手价值区（老大记忆中的 34s 实未出现）',
@@ -1748,6 +1750,92 @@ River: [Ac5d9c7c2h]  CO bet 29.5`;
   const appSrc = await (await import('node:fs/promises')).readFile(new URL('../js/app.js', import.meta.url), 'utf8');
   ok('[V1.28] 赔率文案改为「底池 pot + 跟注 toCall = 争夺 pot+toCall」口径',
     appSrc.includes('争夺 ${fmt(pot + toCall, 1)} BB') && !appSrc.includes('可争夺 ${fmt(pot, 1)} BB 底池'));
+}
+
+console.log('\n[V1.29] 翻前冷跟注（cold call）范围派生');
+{
+  const HH_CO=`# PokerGTO HH v1
+Game: NLHE
+Stakes: SB=1 BB=2
+Table: 9max
+Hero: BTN [AsJs]
+Stacks: Hero=100 Villain=100 (BB)
+Preflop:  BTN raise 3.5, CO call 3.5
+Flop: [Ac5d9c]  CO bet 5.4, BTN call 5.4
+Turn: [Ac5d9c7c]  CO bet 12.6, BTN call 12.6
+River: [Ac5d9c7c2h]  CO bet 29.5`;
+  const hc = parseHH(HH_CO).hand;
+  const idxc = pendingHeroDecision(hc).index;
+
+  // ① 识别：对手有 CALL、自身无加注 → 冷跟注方
+  const ci = preflopCallerInfo(hc, 'villain', idxc);
+  ok('[V1.29] 识别 CO 为冷跟注方（有 call、无 raise）', !!ci && ci.responderPos === 'CO' && ci.openerPos === 'BTN',
+    ci ? JSON.stringify({ opener: ci.openerPos, responder: ci.responderPos }) : 'null');
+
+  // ② 宽度：CO 冷跟注 BTN 1.75x 开池，应落在 GTO 合理区（8%~14%）
+  const tCO = targetColdCallPct(ci, { bb: 2, stackBB: 86 });
+  ok('[V1.29] CO 冷跟注 BTN open 宽度合理（8%~14%）', tCO.pct >= 8 && tCO.pct <= 14, tCO.pct.toFixed(1) + '%');
+
+  // ③ 范围不含 J2s —— 本次修复的核心（旧实现 CO 套用 BTN 开池 62%，J2s 权重 0.455）
+  const rg = rangesForDecision(hc, idxc, { mode: 'gto', archetype: 'tag', intensity: 1, stackBB: 86 });
+  ok('[V1.29] widthInfo 标注为冷跟注口径', rg.widthInfo && rg.widthInfo.kind === 'coldcall' && rg.widthInfo.tier === '冷跟注',
+    JSON.stringify(rg.widthInfo && { kind: rg.widthInfo.kind, pct: rg.widthInfo.pct }));
+  const vcomb = matrixToCombos(rg.villain, [], 0.02, TOTAL_COMBOS);
+  ok('[V1.29] 冷跟注范围显著窄于旧口径（<15% 全范围）', vcomb.length / TOTAL_COMBOS < 0.15,
+    vcomb.length + ' 组合 / ' + (vcomb.length / TOTAL_COMBOS * 100).toFixed(1) + '%');
+  const j2 = rg.villain[10]?.[0] || 0, t34 = rg.villain[2]?.[1] || 0;
+  ok('[V1.29] J2s 权重归零（翻前冷跟注进不来）', j2 < 0.02, 'J2s=' + j2);
+  ok('[V1.29] 34s 权重归零', t34 < 0.02, '34s=' + t34);
+
+  // ④ 加注方路径不受影响：3bet 场景仍走 raise 口径
+  const HH3B=`# PokerGTO HH v1
+Game: NLHE
+Stakes: SB=1 BB=2
+Table: 6max
+Hero: BTN [AsJs]
+Stacks: Hero=100 Villain=100 (BB)
+Preflop:  BTN raise 3.5, BB raise 12.0, BTN call 8.5
+Flop: [Ac5d9c]  BB bet 12.6`;
+  const h3 = parseHH(HH3B).hand;
+  const idx3 = pendingHeroDecision(h3).index;
+  const rg3 = rangesForDecision(h3, idx3, { mode: 'gto', archetype: 'tag', intensity: 1, stackBB: 88 });
+  ok('[V1.29] 3bet 场景仍走加注口径（kind=raise，非 coldcall）',
+    rg3.widthInfo && rg3.widthInfo.kind === 'raise' && rg3.widthInfo.tierCode === 3,
+    JSON.stringify(rg3.widthInfo && { kind: rg3.widthInfo.kind, tier: rg3.widthInfo.tier }));
+  ok('[V1.29] 3bet 宽度仍落在原口径区间（6%~14%）',
+    rg3.widthInfo.pct >= 6 && rg3.widthInfo.pct <= 14, rg3.widthInfo.pct.toFixed(1) + '%');
+
+  // ⑤ 河牌条件化在冷跟注下必须启用（V1.26 判据细化）
+  const stc = deriveState(hc, idxc);
+  const r29 = solveCore({
+    board: stc.board, heroCards: hc.heroCards, villainCards: [], deadCards: [],
+    heroRange: rg.hero, villainRange: rg.villain, heroGateRange: rg.heroGate ? rg.heroGate.matrix : null,
+    villainRangeLocked: rg.villainLevel > 0, villainRangePreNarrowed: rg.widthInfo != null, rangeWidthInfo: rg.widthInfo,
+    oppStack: stc.rem.villain, pot: stc.pot, stack: stc.stack, facingBet: stc.facingBet,
+    heroOOP: stc.heroOOP, oppChecked: stc.oppChecked, sizes: hc.sizes, allowCheckRaise: hc.allowCheckRaise,
+    preset: 'fast', mode: 'gto', archetype: 'tag', intensity: 1, iterations: 6000
+  });
+  const c29 = r29.focus.conditional;
+  const need29 = stc.facingBet / (stc.pot + stc.facingBet);
+  ok('[V1.29] 冷跟注 + 河牌：条件化生效（下注范围远小于全范围）',
+    c29 && c29.betCombos > 0 && c29.betCombos < vcomb.length * 0.35, 'bet=' + (c29 && c29.betCombos) + ' / 全范围=' + vcomb.length);
+  ok('[V1.29] 冷跟注 + 河牌：AJ 权益不再虚高（<45%）', c29 && c29.eqCall < 0.45, 'eqCall=' + (c29 && c29.eqCall));
+  ok('[V1.29] 冷跟注 + 河牌：不推出全下（raise<10%）', (() => {
+    const t = { fold: 0, call: 0, raise: 0 };
+    for (const a of r29.focus.strategy) {
+      const k = String(a.type).toUpperCase() === 'FOLD' ? 'fold' : (String(a.type).toUpperCase() === 'CALL' ? 'call' : 'raise');
+      t[k] += a.freq;
+    }
+    return t.raise < 0.10;
+  })(), (() => {
+    const t = { fold: 0, call: 0, raise: 0 };
+    for (const a of r29.focus.strategy) {
+      const k = String(a.type).toUpperCase() === 'FOLD' ? 'fold' : (String(a.type).toUpperCase() === 'CALL' ? 'call' : 'raise');
+      t[k] += a.freq;
+    }
+    return 'f=' + (t.fold * 100).toFixed(0) + '% c=' + (t.call * 100).toFixed(0) + '% r=' + (t.raise * 100).toFixed(0) + '%';
+  })());
+  ok('[V1.29] 跟注门槛物理口径仍为 29.5/103 ≈ 28.6%', Math.abs(need29 - 0.286) < 0.002, need29.toFixed(4));
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);

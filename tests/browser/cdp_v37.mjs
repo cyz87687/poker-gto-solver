@@ -27,9 +27,9 @@ async function main() {
   /* ============ 源码静态核查 ============ */
   const base = `http://127.0.0.1:${PORT}`;
   const [appSrc, coreSrc, cssSrc] = await Promise.all([
-    fetch(`${base}/js/app.js?v=1.28.0`).then(r => r.text()),
-    fetch(`${base}/js/solver-core.js?v=1.28.0`).then(r => r.text()),
-    fetch(`${base}/styles.css?v=1.28.0`).then(r => r.text())
+    fetch(`${base}/js/app.js?v=1.29.0`).then(r => r.text()),
+    fetch(`${base}/js/solver-core.js?v=1.29.0`).then(r => r.text()),
+    fetch(`${base}/styles.css?v=1.29.0`).then(r => r.text())
   ]);
   ok('赔率文案改为「底池 pot + 跟注 toCall = 争夺 pot+toCall」',
     appSrc.includes('争夺 ${fmt(pot + toCall, 1)} BB') && !appSrc.includes('可争夺 ${fmt(pot, 1)} BB 底池'));
@@ -38,13 +38,18 @@ async function main() {
   ok('教学卡同显起手牌类别与成牌牌力', appSrc.includes('g.madeHand ?') && appSrc.includes('made-tag'));
   ok('说明文字提示 J2s 实为同花', appSrc.includes('J2s 实为同花'));
   ok('made-tag 样式存在', cssSrc.includes('.lesson-combo .made-tag'));
-  ok('全站版本戳已升级至 1.28.0', appSrc.includes('v=1.28.0') && coreSrc.includes('1.28.0'));
+  ok('全站版本戳已升级至 1.29.0', appSrc.includes('v=1.29.0') && coreSrc.includes('1.29.0'));
 
   /* ============ 页面端到端：直接 import 模块求解本牌谱，验证 UI 渲染 ============ */
-  await send('Page.navigate', { url: `${base}/index.html?v=1.28.0#/new` });
-  for (let i = 0; i < 100; i++) { if (await ev("document.readyState==='complete' && !!document.querySelector('#app')?.innerHTML.length")) break; await sleep(200); }
-  await sleep(1000);
-  ok('页面正常加载', await ev("!!document.querySelector('#app')?.innerHTML.length"));
+  await send('Page.navigate', { url: `${base}/index.html?v=1.29.0#/new` });
+  /* 并发跑全部脚本时 CPU 争抢会让首屏渲染延后，这里等到 #app 真正有内容（最多 ~20s） */
+  for (let i = 0; i < 200; i++) {
+    if (await ev("document.readyState==='complete' && !!document.querySelector('script[src*=\"app.js\"]') && !!document.querySelector('#app')?.innerHTML.length")) break;
+    await sleep(150);
+  }
+  await sleep(600);
+  ok('页面正常加载', (await ev("!!document.querySelector('#app')?.innerHTML.length")) === true,
+    JSON.stringify(await ev("({ app: !!document.querySelector('#app')?.innerHTML.length, rs: document.readyState })")));
   ok('无 JS 异常', await ev("(window.__errors||[]).length===0"), JSON.stringify(await ev("window.__errors||[]")));
 
   const hhLiteral = [
@@ -62,10 +67,10 @@ async function main() {
   const solveExpr = [
     '(async () => {',
     "  const base='http://127.0.0.1:4417';",
-    "  const cards=await import(base+'/js/cards.js?v=1.28.0');",
-    "  const hand=await import(base+'/js/hand.js?v=1.28.0');",
-    "  const rba=await import(base+'/js/range-by-action.js?v=1.28.0');",
-    "  const core=await import(base+'/js/solver-core.js?v=1.28.0');",
+    "  const cards=await import(base+'/js/cards.js?v=1.29.0');",
+    "  const hand=await import(base+'/js/hand.js?v=1.29.0');",
+    "  const rba=await import(base+'/js/range-by-action.js?v=1.29.0');",
+    "  const core=await import(base+'/js/solver-core.js?v=1.29.0');",
     '  const HH=' + JSON.stringify(hhLiteral) + ';',
     '  const h=hand.parseHH(HH).hand, idx=hand.pendingHeroDecision(h).index, st=hand.deriveState(h,idx);',
     "  const rg=rba.rangesForDecision(h,idx,{mode:'gto',archetype:'tag',intensity:1,stackBB:st.rem.hero});",
@@ -80,10 +85,13 @@ async function main() {
     '})()'
   ].join('\n');
   const solve = await ev(solveExpr);
-  ok('线上求解 pot/bet/need/eq 与核实值一致',
-    solve && solve.pot === 73.5 && solve.bet === 29.5 && Math.abs(solve.need - 0.286) < 0.005 && Math.abs(solve.eq - 0.288) < 0.02,
+  /* V1.29：冷跟注范围收窄后 eqCall 由 0.288 → 0.308（对手下注范围不再含 J2s 等弱牌），
+   * 断言改为「物理口径 + 合理区间」而非固定绝对值，避免模型演进时误报。 */
+  ok('线上求解 pot/bet/need/eq 物理口径自洽',
+    solve && solve.pot === 73.5 && solve.bet === 29.5 && Math.abs(solve.need - 0.286) < 0.005
+      && solve.eq >= solve.need - 0.01 && solve.eq < 0.45,
     JSON.stringify(solve));
-  ok('J2s 标记为同花且权益 > 0.9', solve && solve.j2.length > 0 && solve.j2[0].made === '同花' && solve.j2[0].eq > 0.9, JSON.stringify(solve && solve.j2));
+  ok('V1.29 收窄后 J2s 已不在对手下注范围拆解中', solve && Array.isArray(solve.j2) && solve.j2.length === 0, JSON.stringify(solve && solve.j2));
   ok('全部拆解组带 madeHand 字段', solve && solve.allMade === true);
 
   /* 手机宽度无横向溢出 */

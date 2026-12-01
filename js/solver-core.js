@@ -7,11 +7,11 @@
 import {
   matrixToCombos, comboEquityVsRange, bucketize, buildEquityMatrix,
   deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel, comboClass, comboStrength
-} from './cards.js?v=1.28.0';
-import { applyArchetypeToRange } from './range-by-action.js?v=1.28.0';
+} from './cards.js?v=1.29.0';
+import { applyArchetypeToRange } from './range-by-action.js?v=1.29.0';
 import {
   ARCHETYPE_PARAMS, rangeConditionParams, foldToRaiseByStreet, streetAdjustedRangeCondition
-} from './archetypes.js?v=1.28.0';
+} from './archetypes.js?v=1.29.0';
 
 export const N_BUCKETS = 10;
 /* V1.15：画像参数集中到 archetypes.js，solver-core 与范围派生层共用同一份口径 */
@@ -976,8 +976,18 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
      *  且其窄范围已含位置/加注档信息，无需按牌力二次收窄）。
      */
     const catOf = c => Math.floor(eval7([...board, c[0], c[1]]) / (15 ** 5));
+    /* V1.29：判据细化 —— 区分「翻前加注方的窄范围」与「冷跟注的防守范围」。
+     *  V1.26 用 villainRangePreNarrowed / rangeWidthInfo 一律跳过条件化，
+     *  但冷跟注范围是**翻前防守范围**（如 CO 冷跟注 BTN open 约 11%），
+     *  对手翻后不可能用全部 11% 连开三枪；若直接当下注范围，AJ 顶对权益会被抬到 72.8%
+     *  → 再次推出「全下」。因此冷跟注必须按翻后实际牌力条件化。
+     *  只有「翻前加注档位收窄的窄范围」（3bet/4bet/5bet，本身已含强度信息）才跳过。
+     */
+    const widthKind = req.rangeWidthInfo && req.rangeWidthInfo.kind ? String(req.rangeWidthInfo.kind) : '';
+    const isColdCall = widthKind === 'coldcall';
+    const narrowedByRaise = (req.villainRangePreNarrowed || !!req.rangeWidthInfo) && !isColdCall;
     const riverFullRange = board.length >= 5 && !req.villainRangeLocked
-      && !req.villainRangePreNarrowed && !req.rangeWidthInfo
+      && !narrowedByRaise
       && String(req.mode || 'gto').toLowerCase() !== 'exploit';
     let betSet;
     if (riverFullRange) {
