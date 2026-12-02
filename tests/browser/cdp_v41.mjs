@@ -41,8 +41,8 @@ async function main() {
 
   /* ============ A. 源码静态核查 ============ */
   const [appSrc, cssSrc] = await Promise.all([
-    fetch(`${base}/js/app.js?v=1.33.0`).then(r => r.text()),
-    fetch(`${base}/styles.css?v=1.33.0`).then(r => r.text())
+    fetch(`${base}/js/app.js?v=1.34.0`).then(r => r.text()),
+    fetch(`${base}/styles.css?v=1.34.0`).then(r => r.text())
   ]);
   ok('结果页新增「对手范围清单」渲染函数', appSrc.includes('function villainRangeListHtml'));
   ok('范围清单容器与样式存在', appSrc.includes('rl-box') && cssSrc.includes('.rl-box') && cssSrc.includes('.rl-chip'));
@@ -55,7 +55,7 @@ async function main() {
 
   /* ============ B. 端到端：解算 + 范围清单 + 布局 ============ */
   for (let i = 0; i < 120; i++) { try { const r = await fetch(`${base}/index.html`); if (r.ok) break; } catch {} await sleep(300); }
-  const navUrl = `${base}/index.html?v=1.33.0#/new`;
+  const navUrl = `${base}/index.html?v=1.34.0#/new`;
   await send('Page.navigate', { url: navUrl });
   let booted = false;
   for (let attempt = 0; attempt < 3 && !booted; attempt++) {

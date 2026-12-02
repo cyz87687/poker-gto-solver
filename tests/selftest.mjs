@@ -2081,5 +2081,47 @@ console.log('\n[V1.33] 策略热力图画法与口径');
   ok('[V1.33] 图例写明带宽即占比', /带宽即占比/.test(html));
 }
 
+console.log('\n[43] V1.34 频率详情弹窗与频率表同口径（单牌级）');
+{
+  // 焦点格：桶级 100% 跟注，但单牌级 67/33 —— 弹窗必须展示单牌级，且与频率表一致
+  const bucket = { fold: 0, call: 1, raise: 0, main: 'call', mix: false, n: 3 };
+  const focusFreq = { fold: 0.673, call: 0.326, raise: 0 };
+  const gtoFocusFreq = { fold: 0.673, call: 0.326, raise: 0 };
+  const items = freqItems([{ type: 'FOLD', freq: 0.336 }, { type: 'CALL', freq: 0.4 }, { type: 'ALLIN', freq: 0.264 }],
+    { strategy: [{ type: 'FOLD', freq: 0.673 }, { type: 'CALL', freq: 0.326 }, { type: 'ALLIN', freq: 0 }] });
+  const combos = ['AcJc', 'AdJd', 'AhJh', 'AsJs'];
+  const html = freqCellHtml({
+    label: 'AJs', cell: bucket, gtoCell: bucket, items, combos, focusCode: 'AsJs', mode: 'gto',
+    focusFreq, gtoFocusFreq, isFocus: true
+  });
+  ok('[V1.34] 焦点格主条用单牌级（弃67.3/跟32.6），不再显示桶级100%跟注',
+    /弃牌 67\.3%/.test(html) && /跟注 32\.6%/.test(html) && !/弃牌 0\.0%/.test(html),
+    (html.match(/fd-bar-legend[^<]*<\/div>/) || [''])[0].slice(0, 160));
+  ok('[V1.34] 主条宽度按单牌占比（67.30% / 32.60%）',
+    /width:67\.30%/.test(html) && /width:32\.60%/.test(html));
+  ok('[V1.34] 口径标注为「你的手牌 · 单牌条件频率」', /你的手牌 · 单牌条件频率/.test(html));
+  ok('[V1.34] 主策略按单牌级判为弃牌并标注 67.3%', /主策略 <b[^>]*>弃牌 67\.3%/.test(html));
+  ok('[V1.34] 焦点花色条含 AsJs 且高亮', /is-focus/.test(html) && /A♠J♠/.test(html));
+  const comboCards = html.split('fd-combo-vals').slice(1, 5);
+  ok('[V1.34] 所有花色条均为单牌级（无桶级 40.0% 倒挂）',
+    comboCards.length === 4 && comboCards.every(s => /弃 67\.3%/.test(s) && /跟 32\.6%/.test(s)),
+    comboCards.map(s => (s.match(/弃 [\d.]+%.*?加 [\d.]+%/) || [''])[0]).join(' | '));
+
+  // GTO 基线：剥削档焦点格必须同时切换为 gtoFocus 的单牌频率
+  const exploitHtml = freqCellHtml({
+    label: 'AJs', cell: bucket, gtoCell: bucket, items, combos: [], focusCode: 'AsJs', mode: 'exploit',
+    focusFreq: { fold: 0.1, call: 0.9, raise: 0 }, gtoFocusFreq: { fold: 0.673, call: 0.326, raise: 0 }, isFocus: true
+  });
+  const cmpRows = exploitHtml.split('fd-cmp-row').slice(1);
+  ok('[V1.34] 剥削档 GTO 基线用 gtoFocus 单牌频率（67.3/32.6）',
+    cmpRows.length === 2 && /弃牌 10\.0%/.test(cmpRows[0]) && /弃牌 67\.3%/.test(cmpRows[1]),
+    cmpRows.map(s => (s.match(/弃牌 [\d.]+%/) || [''])[0]).join(' | '));
+
+  // 非焦点格：仍用桶级，保持类别聚合语义
+  const otherHtml = freqCellHtml({ label: 'AQs', cell: bucket, items, combos: [], focusCode: 'AsJs', mode: 'gto' });
+  ok('[V1.34] 非焦点格仍用桶级（100% 跟注）并标注类别平均',
+    /跟注 100\.0%/.test(otherHtml) && /同类别组合平均/.test(otherHtml));
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);
 if (fail) process.exit(1);

@@ -1,7 +1,7 @@
 /* freq-view.js —— V1.19 图形化频率展示（纯函数 / 无 DOM / 无副作用）
  * 设计目标：把求解结果里的频率按「宽度即数值」可视化，并支持点击下钻到花色组合。
  * 颜色沿用现有策略热力图口径：弃牌灰蓝、跟注蓝、加注红（红=进攻，与 A 股涨色同源）。 */
-import { RANKS, SUITS, SUIT_SYM } from './cards.js?v=1.33.0';
+import { RANKS, SUITS, SUIT_SYM } from './cards.js?v=1.34.0';
 
 export const FREQ_COLORS = {
   fold:  { solid: '#6b7787', soft: '#e8ecf3', fg: '#5a6678', letter: 'F', name: '弃牌' },
@@ -136,34 +136,56 @@ export function freqOverviewHtml(itemsRange, focusItems, opts = {}) {
 }
 
 /* ---------- 点击下钻：手牌类别 → 花色组合 ---------- */
-/** 点击 13×13 热力格后的详情：主频率条 + 每个花色组合的小频率条 */
+/** 点击 13×13 热力格后的详情：主频率条 + 每个花色组合的小频率条
+ * V1.34：焦点格（你的手牌所在格）的主条、GTO 基线、花色条统一用**单牌级**条件频率，
+ * 与频率表 / 热力图焦点格同源；非焦点格仍用类别桶级平均。此前主条恒取桶级，出现
+ * 「热力图 67% 弃牌、频率表 67%，弹窗主条却写 50%/100% 跟注」的自相矛盾。 */
 export function freqCellHtml(opts = {}) {
-  const { label = '', cell, gtoCell, items, combos = [], focusCode = '', mode = 'gto', note = '' } = opts;
-  const three = threeWayFromCell(cell);
+  const {
+    label = '', cell, gtoCell, items, combos = [], focusCode = '', mode = 'gto', note = '',
+    focusFreq = null, gtoFocusFreq = null, isFocus = false
+  } = opts;
+  const single = isFocus && focusFreq ? focusFreq : null;
+  const three = single || threeWayFromCell(cell);
+  const topKind = ['fold', 'call', 'raise'].reduce((a, k) => (three[k] > three[a] ? k : a), 'fold');
+  const main = FREQ_COLORS[topKind] || FREQ_COLORS.fold;
+  const scope = single ? '你的手牌 · 单牌条件频率（与下方频率表一致）' : `同类别组合平均（${cell && cell.n ? cell.n : 0} 个组合）`;
+  const pure = single ? Math.max(three.fold, three.call, three.raise) >= 0.9 : !!(cell && cell.mix === false);
   const parts = [['fold', '弃牌', three.fold], ['call', '跟注', three.call], ['raise', '加注', three.raise]].map(([kind, label2, freq]) => ({ kind, label: label2, freq }));
-  const main = FREQ_COLORS[cell && cell.main] || FREQ_COLORS.fold;
-  const gtoThree = gtoCell ? threeWayFromCell(gtoCell) : null;
+  // GTO 基线同样随口径切换：焦点格用 gtoFocus 的单牌频率，非焦点格用桶级 gtoCell
+  const gtoThree = gtoCell ? (single && gtoFocusFreq ? gtoFocusFreq : threeWayFromCell(gtoCell)) : null;
   const gtoParts = gtoThree ? [['fold', '弃牌', gtoThree.fold], ['call', '跟注', gtoThree.call], ['raise', '加注', gtoThree.raise]].map(([kind, label2, freq]) => ({ kind, label: label2, freq })) : null;
   const focusKey = comboKey(focusCode);
-  const focusThree = items && items.length ? threeWay(items) : null;
+  const bucketThree = threeWayFromCell(cell);
+  /* V1.34：焦点花色条此前取 threeWay(items)，而 items.freq 是**全范围**频率，
+   * 于是出现「同格其它花色 67/33、自己那张 34/40/26」的倒挂。
+   * 统一改取 focusFreq 字段（手牌级条件频率），无该字段才回落到桶级。 */
+  const focusThreeFromItems = items && items.length ? items.reduce((o, it) => {
+    const k = it.kind;
+    if (k === 'fold' || k === 'call' || k === 'raise') o[k] += clamp01(it.focusFreq == null ? it.freq : it.focusFreq);
+    return o;
+  }, { fold: 0, call: 0, raise: 0 }) : null;
   const comboCards = combos.map(code => {
-    const isFocus = focusKey && comboKey(code) === focusKey;
-    const t = isFocus && focusThree ? focusThree : three;
-    return `<div class="fd-combo${isFocus ? ' is-focus' : ''}">
-      <div class="fd-combo-hd"><span class="fd-cards">${comboLabel(code)}</span>${isFocus ? '<em class="fd-tag">你的手牌</em>' : ''}</div>
+    const comboIsFocus = focusKey && comboKey(code) === focusKey;
+    const t = single ? three : (comboIsFocus && focusThreeFromItems ? focusThreeFromItems : bucketThree);
+    return `<div class="fd-combo${comboIsFocus ? ' is-focus' : ''}">
+      <div class="fd-combo-hd"><span class="fd-cards">${comboLabel(code)}</span>${comboIsFocus ? '<em class="fd-tag">你的手牌</em>' : ''}</div>
       ${miniBar(t)}
       <div class="fd-combo-vals"><span>弃 ${pct(t.fold)}</span><span>跟 ${pct(t.call)}</span><span>加 ${pct(t.raise)}</span></div>
     </div>`;
-  }).join('') || '<div class="empty tiny">该类别的花色组合均被公共牌 / 已知牌阻挡</div>';
+  }).join('') || '<div class="empty tiny">该类别的花色组合均被公共牌阻挡</div>';
+  const defaultNote = single
+    ? '这一格是你的手牌所在的类别格：上方主条与「你的手牌」花色条均按单牌级条件频率统计，与下方频率表完全一致；同类别其它花色仍按桶级平均，仅供对照。'
+    : '同一种手牌类别的不同花色牌力等价，故类别聚合频率相同；被公共牌阻挡的组合不会列出。若点开的是你的手牌所在格，则整格改用单牌级频率，与频率表一致。';
   return `<div class="freq-detail">
     <div class="fd-hd"><div><div class="fd-title">${escv(label)} <span class="tiny muted">频率详情</span></div>
-      <div class="fd-sub">${escv(mode === 'exploit' ? '剥削路线' : 'GTO 均衡')} · ${cell && cell.n ? cell.n : 0} 个组合 · 主策略 <b style="color:${main.fg}">${escv(main.name)}</b>${cell && cell.mix ? '（混合）' : '（纯策略）'}</div></div>
+      <div class="fd-sub">${escv(mode === 'exploit' ? '剥削路线' : 'GTO 均衡')} · ${escv(scope)} · 主策略 <b style="color:${main.fg}">${escv(main.name)} ${pct(three[topKind])}</b>${pure ? '（纯策略）' : '（混合）'}</div></div>
       <button class="btn sm" data-act="closeModal">关闭</button></div>
-    <div class="fd-main"><div class="fd-main-label">动作频率 · ${escv(label)}</div>${barSegments(parts)}${barLegend(parts)}</div>
+    <div class="fd-main"><div class="fd-main-label">动作频率 · ${escv(label)} <span class="tiny muted">${escv(scope)}</span></div>${barSegments(parts)}${barLegend(parts)}</div>
     ${gtoParts ? `<div class="fd-compare"><div class="fd-cmp-row"><b>剥削路线</b>${barSegments(parts, { small: true })}</div><div class="fd-cmp-row"><b>GTO 基线</b>${barSegments(gtoParts, { small: true })}</div></div>` : ''}
     <div class="fd-combos-title">花色组合 <span class="tiny muted">${combos.length} 种 · 蓝框=你的手牌</span></div>
     <div class="fd-combos">${comboCards}</div>
-    <div class="fd-note">${escv(note || '同一种手牌类别的不同花色牌力等价，故类别聚合频率相同；被公共牌或已知牌阻挡的组合不会列出。你的手牌一项用手牌级条件频率，可能与类别聚合略有差异。')}</div>
+    <div class="fd-note">${escv(note || defaultNote)}</div>
   </div>`;
 }
 
