@@ -27,9 +27,9 @@ async function main() {
   /* ============ 源码静态核查 ============ */
   const base = `http://127.0.0.1:${PORT}`;
   const [appSrc, coreSrc, cssSrc] = await Promise.all([
-    fetch(`${base}/js/app.js?v=1.32.0`).then(r => r.text()),
-    fetch(`${base}/js/solver-core.js?v=1.32.0`).then(r => r.text()),
-    fetch(`${base}/styles.css?v=1.32.0`).then(r => r.text())
+    fetch(`${base}/js/app.js?v=1.33.0`).then(r => r.text()),
+    fetch(`${base}/js/solver-core.js?v=1.33.0`).then(r => r.text()),
+    fetch(`${base}/styles.css?v=1.33.0`).then(r => r.text())
   ]);
   ok('赔率文案改为「底池 pot + 跟注 toCall = 争夺 pot+toCall」',
     appSrc.includes('争夺 ${fmt(pot + toCall, 1)} BB') && !appSrc.includes('可争夺 ${fmt(pot, 1)} BB 底池'));
@@ -38,10 +38,10 @@ async function main() {
   ok('教学卡同显起手牌类别与成牌牌力', appSrc.includes('g.madeHand ?') && appSrc.includes('made-tag'));
   ok('说明文字提示 J2s 实为同花', appSrc.includes('J2s 其实是同花'));
   ok('made-tag 样式存在', cssSrc.includes('.lesson-combo .made-tag'));
-  ok('全站版本戳已升级至 1.32.0', appSrc.includes('v=1.32.0') && coreSrc.includes('1.32.0'));
+  ok('全站版本戳已升级至 1.33.0', appSrc.includes('v=1.33.0') && coreSrc.includes('1.33.0'));
 
   /* ============ 页面端到端：直接 import 模块求解本牌谱，验证 UI 渲染 ============ */
-  await send('Page.navigate', { url: `${base}/index.html?v=1.32.0#/new` });
+  await send('Page.navigate', { url: `${base}/index.html?v=1.33.0#/new` });
   /* 并发跑全部脚本时 CPU 争抢会让首屏渲染延后，这里等到 #app 真正有内容（最多 ~20s） */
   for (let i = 0; i < 200; i++) {
     if (await ev("document.readyState==='complete' && !!document.querySelector('script[src*=\"app.js\"]') && !!document.querySelector('#app')?.innerHTML.length")) break;
@@ -67,10 +67,10 @@ async function main() {
   const solveExpr = [
     '(async () => {',
     "  const base='http://127.0.0.1:4417';",
-    "  const cards=await import(base+'/js/cards.js?v=1.32.0');",
-    "  const hand=await import(base+'/js/hand.js?v=1.32.0');",
-    "  const rba=await import(base+'/js/range-by-action.js?v=1.32.0');",
-    "  const core=await import(base+'/js/solver-core.js?v=1.32.0');",
+    "  const cards=await import(base+'/js/cards.js?v=1.33.0');",
+    "  const hand=await import(base+'/js/hand.js?v=1.33.0');",
+    "  const rba=await import(base+'/js/range-by-action.js?v=1.33.0');",
+    "  const core=await import(base+'/js/solver-core.js?v=1.33.0');",
     '  const HH=' + JSON.stringify(hhLiteral) + ';',
     '  const h=hand.parseHH(HH).hand, idx=hand.pendingHeroDecision(h).index, st=hand.deriveState(h,idx);',
     "  const rg=rba.rangesForDecision(h,idx,{mode:'gto',archetype:'tag',intensity:1,stackBB:st.rem.hero});",

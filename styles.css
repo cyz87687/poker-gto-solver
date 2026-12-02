@@ -109,9 +109,21 @@ tr:last-child td{border-bottom:0}
 .heat-grid .cell{border-radius:3px;aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:9px;min-width:0;overflow:hidden;color:#26303f}
 .heat-grid .hdr{font-size:9px;color:var(--text-3);display:flex;align-items:center;justify-content:center}
 /* ---- V1.18 策略分区热力图 + 河牌教学 ---- */
+/* V1.33：格内手牌类别改为白字（底色改为饱和的三路占比色带） */
 .strat-grid .cell{font-weight:700;letter-spacing:-.3px}
-/* V1.20：格内写手牌类别（A6s / AK / 66），混合策略用斜分双色表达两个动作 */
-.strat-grid .cell .cl{font-size:8.5px;font-weight:700;letter-spacing:-.2px;line-height:1;white-space:nowrap}
+.strat-grid .cell .cl{font-size:8.5px;font-weight:700;letter-spacing:-.2px;line-height:1;white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.35)}
+/* V1.33：行动回放模块可折叠 */
+.replay-fold>summary{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;cursor:pointer;list-style:none;padding:2px 0}
+.replay-fold>summary::-webkit-details-marker{display:none}
+.replay-fold>summary:hover .rt-title{color:var(--accent)}
+.replay-fold .rt-title{font-size:15px;font-weight:700}
+.replay-fold .rt-cur{font-size:11.5px;color:var(--text-2);font-weight:600}
+.replay-fold .rt-hint{font-size:11px;color:var(--text-3);margin-left:auto}
+.replay-fold[open] .rt-hint::after{content:''}
+.replay-fold[open] .rt-hint{visibility:hidden}
+.replay-fold>summary::after{content:'▾';font-size:10px;color:var(--text-3);margin-left:2px}
+.replay-fold[open]>summary::after{content:'▴'}
+.replay-fold .action-list{margin-top:8px}
 @media(max-width:640px){.strat-grid .cell .cl{font-size:clamp(6.5px,2.3vw,9px)}}
 .strat-legend{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:11px;color:var(--text-2)}
 .strat-legend>span{display:inline-flex;gap:4px;align-items:center}

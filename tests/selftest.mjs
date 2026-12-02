@@ -26,6 +26,7 @@ import {
   actionKind, freqItems, comboCodesForClass, comboKey, threeWay,
   freqOverviewHtml, freqCellHtml, freqActionHtml, strategyGrid
 } from '../js/freq-view.js';
+import { renderStrategyHeatmap } from '../js/charts.js';
 
 let pass = 0, fail = 0;
 function ok(name, cond, extra = '') {
@@ -2030,6 +2031,54 @@ console.log('\n[V1.31] 频率下钻的网格判空（翻前无 13×13 手牌类�
     !/data-act="freqAction"/.test(offHtml) && (offHtml.match(/class="freq-tile is-static"/g) || []).length === 2);
   ok('[V1.31] 网格不可用时给出原因说明（而非让用户点出报错）',
     /翻前是「范围对范围」的近似解/.test(offHtml) && !/点击色块或热力格看花色分布/.test(offHtml));
+}
+
+/* ---------------- V1.33：热力图按占比涂色 + 焦点格单牌口径 + 行动回放折叠 ---------------- */
+console.log('\n[V1.33] 策略热力图画法与口径');
+{
+  // 纯函数级：renderStrategyHeatmap 只依赖 container.innerHTML，可用桩对象驱动
+  const mkGrid = (fill) => Array.from({ length: 13 }, (_, i) => Array.from({ length: 13 }, () =>
+    Object.assign({ fold: 0, call: 0, raise: 0, main: 'call', mix: false, n: 6, cards: ['AsKs'] }, fill)));
+  const render = (grid, opts) => {
+    let out = '';
+    const c = { set innerHTML(v) { out = v; }, get innerHTML() { return out; } };
+    renderStrategyHeatmap(c, grid, opts);
+    return out;
+  };
+  const cellOf = (html, label) => {
+    const re = new RegExp('<div class="cell"[^>]*title="' + label + '[^>]*>');
+    const m = html.match(re);
+    return m ? m[0] : '';
+  };
+  // ① 焦点格用单牌级频率（与频率表同源），不再显示类别均值
+  const grid = mkGrid({ fold: 0, call: 1, raise: 0 });
+  const html = render(grid, { title: 't', focusCards: ['As', 'Js'], focusFreq: { fold: 0.67, call: 0.33, raise: 0 } });
+  const focusCell = cellOf(html, 'AJs');
+  ok('[V1.33] 焦点格按单牌口径标注（弃 67% / 跟 33%）',
+    /弃 67% \/ 跟 33%/.test(focusCell) && /你的手牌/.test(focusCell),
+    focusCell.slice(0, 120));
+  ok('[V1.33] 非焦点格仍标注类别均值口径', /同类别组合平均/.test(html));
+  // ② 按占比涂色：80% 跟注 + 20% 加注 → 蓝色带到 80%、红色带 20%
+  const g2 = mkGrid({ fold: 0, call: 0.8, raise: 0.2 });
+  const h2 = render(g2, { title: 't', focusCards: [] });
+  const c2 = cellOf(h2, 'AA');
+  ok('[V1.33] 混合格按占比生成多段色带（带宽=占比）',
+    /linear-gradient\(135deg/.test(c2) && /#d92b2b 0\.0% 20\.0%/.test(c2) && /#3b5bdb 20\.0% 100\.0%/.test(c2),
+    c2.slice(0, 200));
+  // ③ 纯色格：100% 跟注 = 全蓝
+  const h3 = render(mkGrid({ fold: 0, call: 1, raise: 0 }), { title: 't', focusCards: [] });
+  const c3 = cellOf(h3, 'AA');
+  ok('[V1.33] 纯策略格整格单色（100% 跟注 → 全蓝）',
+    /linear-gradient\(135deg, #3b5bdb 0\.0% 100\.0%/.test(c3), c3.slice(0, 160));
+  // ④ 配色顺序：加注红在最左（左上），跟注蓝居中，弃牌灰在右下
+  const g4 = mkGrid({ fold: 0.4, call: 0.4, raise: 0.2 });
+  const h4 = render(g4, { title: 't', focusCards: [] });
+  const c4 = cellOf(h4, 'AA');
+  ok('[V1.33] 三路色带顺序 = 红(加注) → 蓝(跟注) → 灰(弃牌)',
+    /#d92b2b 0\.0% 20\.0%/.test(c4) && /#3b5bdb 20\.0% 60\.0%/.test(c4) && /#6b7787 60\.0% 100\.0%/.test(c4),
+    c4.slice(0, 220));
+  // ⑤ 图例说明含「带宽即占比」
+  ok('[V1.33] 图例写明带宽即占比', /带宽即占比/.test(html));
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);

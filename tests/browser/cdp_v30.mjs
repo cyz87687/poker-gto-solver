@@ -60,7 +60,9 @@ async function main() {
   // ② 策略格写手牌类别
   ok('策略格写入手牌类别而非动作字母', d.cellLabels.length > 50 && d.cellLabels.every(x => /^[2-9TJQKA]{1,2}[so]?$/.test(x)),
     d.cellLabels.slice(0, 10).join(' '));
-  ok('图例说明含「格内=手牌类别」「斜分=混合策略」', /格内=手牌类别/.test(d.legend) && /斜分=混合策略/.test(d.legend), d.legend.slice(0, 160));
+  /* V1.33：图例改为「三路频率占比 + 带宽即占比」，且焦点框改为黑框（单牌口径） */
+  ok('图例说明含「三路频率占比」「带宽即占比」', /三路频率占比/.test(d.legend) && /带宽即占比/.test(d.legend), d.legend.slice(0, 160));
+  ok('图例标明黑框=你的手牌（单牌口径）', /黑框=你的手牌/.test(d.legend) && /单牌口径/.test(d.legend), d.legend.slice(0, 160));
 
   // ③ 坚果 QJs 加注 100%（不再是只能弃/跟）
   const qjsTip = await ev(`(() => { const c=[...document.querySelectorAll('#heatHero .strat-grid .cell')].find(x=>x.textContent.trim()==='QJs'); return c ? (c.getAttribute('title')||'') : ''; })()`);

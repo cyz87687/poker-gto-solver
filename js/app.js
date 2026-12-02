@@ -1,22 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.32.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.33.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.32.0';
+} from './hand.js?v=1.33.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.32.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.32.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.32.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.32.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.32.0';
-import { rangesForDecision } from './range-by-action.js?v=1.32.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.32.0';
+} from './db.js?v=1.33.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.33.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.33.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.33.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.33.0';
+import { rangesForDecision } from './range-by-action.js?v=1.33.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.33.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -102,7 +102,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.32.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.33.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -727,7 +727,7 @@ function riverLessonHtml(r) {
     // 仅在河牌面对下注时提供决策教学；其他节点给出明确指引，避免误以为功能缺失。
     return `<div class="river-lesson lesson-empty"><div class="lesson-hd">河牌决策教学<span class="pill">仅河牌提供</span></div>`
       + `<div class="lesson-sec"><div class="tiny muted">本局教学（价值/诈唬组合拆解、抓诈赔率、TAG/LAG 调整）仅在<b>河牌面对下注</b>的决策点生成；当前决策点不满足条件。`
-      + `可在上方「行动回放与决策点」点击河牌那一步重新求解，即可看到完整教学。</div></div></div>`;
+      + `可展开上方的「行动回放与决策点」，点击河牌那一步重新求解，即可看到完整教学。</div></div></div>`;
   }
   const pct1 = v => (v * 100).toFixed(1);
   const eqPct = L.heroEquity != null ? pct1(L.heroEquity) : '—';
@@ -1024,7 +1024,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.32.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.33.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -1403,6 +1403,27 @@ function rangeGridHtml(matrix) {
 function statLine(k, v) { return `<div class="stat-line"><span class="muted">${esc(k)}</span><span>${esc(v)}</span></div>`; }
 
 /* ---------------- 结果页 ---------------- */
+/** V1.33：按标签页取「这手牌」的策略对象。
+ *  剥削档的结果里 focus/lesson 被剥削路线覆盖，GTO 标签页必须用 gtoFocus/gtoLesson，
+ *  否则会拿剥削路线的频率去配 GTO 的动作列表（两个口径串味）。 */
+function tabFocusOf(r, tab) {
+  if (!r) return null;
+  if (tab === 'gto' && r.gtoActions) return r.gtoFocus || r.focus || null;
+  return r.focus || null;
+}
+/** V1.33：手牌级策略 → 三路频率（弃/跟/加），用于热力图焦点格与频率表对齐 */
+function handThreeWay(strategy) {
+  if (!Array.isArray(strategy) || !strategy.length) return null;
+  const o = { fold: 0, call: 0, raise: 0 };
+  strategy.forEach(s => {
+    const t = String((s && s.type) || '').toUpperCase();
+    const f = Number(s && s.freq) || 0;
+    if (t === 'FOLD') o.fold += f;
+    else if (t === 'CALL' || t === 'CHECK') o.call += f;
+    else o.raise += f;
+  });
+  return o;
+}
 /**
  * V1.32：对手范围清单 —— 把「由翻前行动反推」出来的对手范围逐类别列出。
  * 起因：老大核对 AsJs 三枪那手时发现 Villain 范围里出现了 AA/KK/QQ/AK ——
@@ -1504,6 +1525,11 @@ function renderResult(id) {
   const h = state().hands.find(x => x.id === job.handId) || defaultHand();
   const tab = ui.resTab || (r.mode === 'exploit' ? 'exploit' : 'gto');
   const shown = tab === 'gto' && r.gtoActions ? { ...r, actions: r.gtoActions, evLossBB: r.gtoEvLossBB, mode: 'gto' } : r;
+  /* V1.33：剥削档的「GTO 均衡」标签页必须用 GTO 侧的手牌策略与教学拆解 */
+  if (tab === 'gto' && r.gtoActions) {
+    shown.focus = r.gtoFocus || r.focus;
+    shown.lesson = r.gtoLesson || r.lesson;
+  }
   // 主表按「你的手牌」条件频率展示（与决策面板同源）；EV 仍为动作在全范围下的平均值
   const handFreq = shown.focus?.strategy?.length === shown.actions.length ? shown.focus.strategy.map(s => s.freq) : null;
   const shownActions = shown.actions.map((a, i) => handFreq ? { ...a, freq: handFreq[i], rangeFreq: a.freq } : a);
@@ -1529,6 +1555,11 @@ function renderResult(id) {
       : `✓ 已达停止条件（${stopLabel}）；结果为当前近似，可复盘但不宜抠精确混合频率`;
   const idxs = heroDecisionIndices(h);
   const pend = pendingHeroDecision(h);
+  /* V1.33：折叠后的「行动回放」标题行仍要显示当前节点，否则收起就看不到自己在看哪一手 */
+  const curAct = (h.actions || [])[job.params.decisionIndex];
+  const curNodeLabel = curAct
+    ? `${STREET_NAME[curAct.street] || String(curAct.street).toUpperCase()} · ${formatAction(curAct)}`
+    : (pend ? `下一步 · Hero 待应对 ${fmt(pend.toCall, 1)} BB` : '—');
   /* V1.21 结果页牌面：展示「当前决策点」的公共牌 + 你的手牌。
    * 数据源优先 job.req.board（按决策街截断，切复盘节点时随 job 变化），老 job 无 req 时按街回落到 hand.board。 */
   const nodeStage = String(r.decisionNode || '').split('|')[0] || '';
@@ -1561,12 +1592,16 @@ function renderResult(id) {
     <button class="${tab === 'gto' ? 'on' : ''}" data-act="resTab" data-v="gto" data-id="${esc(job.id)}">GTO 均衡</button>
     ${r.gtoActions ? `<button class="${tab === 'exploit' ? 'on' : ''}" data-act="resTab" data-v="exploit" data-id="${esc(job.id)}">剥削路线</button>` : ''}
   </div>
-  <div class="card"><h2>行动回放与决策点</h2><div class="action-list">
+  <div class="card"><details class="replay-fold"><summary>
+    <span class="rt-title">行动回放与决策点</span>
+    <span class="rt-cur">当前：${esc(curNodeLabel)}</span>
+    <span class="rt-hint">点击展开</span>
+  </summary><div class="action-list">
     ${(h.actions || []).length ? h.actions.map((a, i) => `<div class="action-item ${idxs.includes(i) ? 'click' : ''} ${i === job.params.decisionIndex ? 'on' : ''}" ${idxs.includes(i) ? `data-act="resDecision" data-id="${esc(job.id)}" data-v="${i}"` : ''}>
       <span class="st">${esc(String(a.street).slice(0, 4))}</span><span class="ac">${esc(formatAction(a))}</span>${i === job.params.decisionIndex ? '<span class="tag">当前</span>' : ''}</div>`).join('') : '<div class="empty">无行动记录</div>'}
     ${pend ? `<div class="action-item click ${pend.index === job.params.decisionIndex ? 'on' : ''}" data-act="resDecision" data-id="${esc(job.id)}" data-v="${pend.index}">
       <span class="st">下一步</span><span class="ac">Hero 待应对 ${fmt(pend.toCall, 1)} BB</span>${pend.index === job.params.decisionIndex ? '<span class="tag">当前</span>' : ''}</div>` : ''}
-  </div><div class="tiny muted" style="margin-top:6px">点击 Hero 决策可切换复盘节点（重新求解）</div></div>
+  </div><div class="tiny muted" style="margin-top:6px">点击 Hero 决策可切换复盘节点（重新求解）</div></details></div>
   <div class="card heat-card"><h2>范围热力图 · Hero 策略分区 与 Villain 范围</h2>
     ${villainRangeListHtml(job, r)}
     <div class="grid heat-2col"><div id="heatHero"></div><div id="heatVillain"></div></div>
@@ -1846,11 +1881,14 @@ function postRender(name, id) {
         // V1.31：与频率下钻共用同一套判空，避免两处逻辑分叉（翻前为空数组时统一退回进攻范围图）
         const strat = strategyGrid(rj, useGto);
         const shownR = useGto ? { ...rj, mode: 'gto' } : rj;
+        const tabFocus = tabFocusOf(rj, useGto ? 'gto' : 'exploit');
+        const focusFreq = handThreeWay(tabFocus && tabFocus.strategy);
         if (a && strat && strat.length) {
           renderStrategyHeatmap(a, strat, {
             title: `Hero 策略分区 · ${shownR.mode === 'exploit' ? '剥削路线' : '均衡'}`,
-            focusCards: (shownR.focus && shownR.focus.cards) || [],
-            note: '按你手牌类别给出主策略：每个格子来自该类别组合在此决策点的平均策略。混合策略标「动作字母+主策略频率」，纯策略只标字母。重点看蓝框（你的手牌）落在哪个区。'
+            focusCards: (tabFocus && tabFocus.cards) || [],
+            focusFreq,
+            note: '每个格子是该手牌<b>类别</b>下各花色组合在此决策点的平均策略；<b>黑框那一格是你的手牌，按单牌口径统计，与下方频率表完全一致</b>。底色按三路频率占比涂色（斜分：左上红=加注、中蓝=跟注、右下灰=弃牌，带宽=占比）。'
           });
         } else if (a) renderHeatmapGrid(a, rj.heatmap.hero, { title: 'Hero 均衡进攻范围', legend: '颜色越深 = 下注/加注频率越高' });
         if (b) renderHeatmapGrid(b, rj.heatmap.villain, { title: 'Villain 范围与应对象', legend: '颜色越深 = 面对下注时不弃牌倾向越高' });
@@ -2457,9 +2495,9 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.32.0 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.33.0 · 翻前 / 翻后';
   render();
-  // V1.32.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
+  // V1.33.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。
   // 关键：seed 模块 276KB 动态 import 不能阻塞首屏 render —— 否则「新建复盘」向导的初始化
   // 会被推迟到 import 完成，测试/用户在此窗口内的操作会丢失。故放在 render 之后异步执行；

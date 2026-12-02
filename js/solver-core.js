@@ -7,11 +7,11 @@
 import {
   matrixToCombos, comboEquityVsRange, bucketize, buildEquityMatrix,
   deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel, comboClass, comboStrength
-} from './cards.js?v=1.32.0';
-import { applyArchetypeToRange } from './range-by-action.js?v=1.32.0';
+} from './cards.js?v=1.33.0';
+import { applyArchetypeToRange } from './range-by-action.js?v=1.33.0';
 import {
   ARCHETYPE_PARAMS, rangeConditionParams, foldToRaiseByStreet, streetAdjustedRangeCondition
-} from './archetypes.js?v=1.32.0';
+} from './archetypes.js?v=1.33.0';
 
 export const N_BUCKETS = 10;
 /* V1.15：画像参数集中到 archetypes.js，solver-core 与范围派生层共用同一份口径 */
@@ -907,6 +907,10 @@ export function solveCore(req, onProgress = () => {}) {
     exploitabilityMbb, nashConvScope: 'gto-reference',
     // 剥削路线也要给出「你的手牌」条件策略，否则结果页仍显示 GTO 档位
     focus: expFocus || base.focus,
+    // V1.33：同时保留 GTO 侧的手牌策略与教学拆解 —— 剥削档结果页的「GTO 均衡」标签页
+    // 若继续用剥削路线的 focus/lesson，就会出现「GTO 动作列表配剥削频率」的口径串味
+    gtoFocus: base.focus,
+    gtoLesson: base.lesson,
     heatmap: { ...base.heatmap, strategy: { hero: expStratHero, gto: stratHero } },
     lesson: expLesson,
     iterationsExploit: expItersRun,

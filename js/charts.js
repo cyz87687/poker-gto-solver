@@ -1,7 +1,7 @@
 /* charts.js —— Canvas 图表（无外部依赖，离线可用）
  * 红涨绿跌：盈利红、亏损绿（A 股习惯）
  */
-import { RANKS, classLabel } from './cards.js?v=1.32.0';
+import { RANKS, classLabel } from './cards.js?v=1.33.0';
 
 const UP = '#d92b2b', DOWN = '#128a56', ACCENT = '#3b5bdb';
 const GRID = '#e6e9ef', TEXT = '#5c6675', SURFACE = '#ffffff';
@@ -117,13 +117,26 @@ export function renderHeatmapGrid(container, matrix, opts = {}) {
  * 纯策略（main 频率 ≥ 90%）显示动作字母 F/C/R；混合策略显示主动作字母 + 频率（如 C55）。
  * tooltip 给出完整花色组合与 fold/call/raise 三路频率。下方图例 + 分组说明。 */
 const STRAT_STYLE = {
-  fold:  { bg: '#e8ecf3', fg: '#5a6678', letter: 'F', name: '弃牌' },
-  call:  { bg: '#cfe0fb', fg: '#1c4ea8', letter: 'C', name: '跟注' },
-  raise: { bg: '#f6d4d4', fg: '#b3261e', letter: 'R', name: '加注' }
+  fold:  { bg: '#6b7787', fg: '#ffffff', letter: 'F', name: '弃牌' },
+  call:  { bg: '#3b5bdb', fg: '#ffffff', letter: 'C', name: '跟注' },
+  raise: { bg: '#d92b2b', fg: '#ffffff', letter: 'R', name: '加注' }
 };
+/** V1.33：三路频率 → 按占比切分的斜向色带（固定顺序：加注 → 跟注 → 弃牌）
+ *  例：80% 跟注 / 20% 加注 → 红色占 2 成、蓝色占 8 成（带宽 = 占比）。 */
+function stratFill(fold, call, raise) {
+  const bands = [['raise', raise || 0], ['call', call || 0], ['fold', fold || 0]].filter(b => b[1] > 0.004);
+  if (!bands.length) return { bg: '#eef1f6' };
+  let acc = 0;
+  const segs = bands.map(([k, v]) => {
+    const start = acc; acc += Math.max(0, Math.min(1, v));
+    return `${STRAT_STYLE[k].bg} ${(start * 100).toFixed(1)}% ${(acc * 100).toFixed(1)}%`;
+  });
+  return { bg: `linear-gradient(135deg, ${segs.join(', ')})` };
+}
 export function renderStrategyHeatmap(container, grid, opts = {}) {
   if (!grid || !grid.length) { container.innerHTML = '<div class="empty tiny">该决策点无翻后策略热力图</div>'; return; }
   const focusCards = opts.focusCards || [];
+  const focusFreq = opts.focusFreq || null;   // V1.33：你的手牌的单牌级三路频率（与频率表同源）
   let html = `<div class="small muted" style="margin-bottom:6px">${opts.title || 'Hero 策略分区'}</div><div class="range-wrap"><div class="heat-grid strat-grid">`;
   html += '<div class="hdr"></div>';
   for (let j = 12; j >= 0; j--) html += `<div class="hdr">${RANKS[j]}</div>`;
@@ -132,29 +145,32 @@ export function renderStrategyHeatmap(container, grid, opts = {}) {
     for (let j = 12; j >= 0; j--) {
       const cell = grid[i][j];
       if (!cell) { html += '<div class="cell" style="background:#fafbfd"></div>'; continue; }
-      const st = STRAT_STYLE[cell.main] || STRAT_STYLE.fold;
-      const mainV = cell[cell.main] || 0;
       const cards = (cell.cards || []).join(' · ');
-      const tip = `${classLabel(i, j)}｜主策略 ${st.name} ${(mainV * 100).toFixed(0)}%｜弃 ${(cell.fold * 100).toFixed(0)}% / 跟 ${(cell.call * 100).toFixed(0)}% / 加 ${(cell.raise * 100).toFixed(0)}%${cards ? '｜' + cards : ''}`;
       const isFocus = focusCards.length === 2 && cellMainMatches(cell, focusCards, i, j);
-      const focusRing = isFocus ? ' outline:2px solid #3b5bdb;outline-offset:-2px;font-weight:700;' : '';
-      // V1.20：格子里直接写手牌类别（如 A6s / AK / 66），底色=主策略动作；
-      // 混合策略用「斜分双色」表达两个动作（与商用 Solver 一致），具体频率看悬停与点击详情。
-      const three = [{ k: 'fold', v: cell.fold || 0 }, { k: 'call', v: cell.call || 0 }, { k: 'raise', v: cell.raise || 0 }]
-        .sort((a, b) => b.v - a.v);
-      const second = cell.mix && three[1] && three[1].v > 0.02 ? three[1].k : null;
-      const bg = second
-        ? `linear-gradient(135deg, ${st.bg} 0 50%, ${(STRAT_STYLE[second] || STRAT_STYLE.fold).bg} 50% 100%)`
-        : st.bg;
+      /* V1.33：焦点格用**单牌级**频率（与结果页频率表同源），其余格仍是同类别组合的桶级平均。
+       * 修掉「热力图显示 99.9% 跟注、频率表显示 32.6% 跟注」这种自相矛盾。 */
+      const vals = (isFocus && focusFreq)
+        ? { fold: focusFreq.fold || 0, call: focusFreq.call || 0, raise: focusFreq.raise || 0 }
+        : { fold: cell.fold || 0, call: cell.call || 0, raise: cell.raise || 0 };
+      const fill = stratFill(vals.fold, vals.call, vals.raise);
+      const top = (vals.fold + vals.call + vals.raise) > 0.001
+        ? ['raise', 'call', 'fold'].reduce((a, k) => (vals[k] > vals[a] ? k : a), 'fold')
+        : 'fold';
+      const st = STRAT_STYLE[top] || STRAT_STYLE.fold;
+      const scopeTip = (isFocus && focusFreq)
+        ? '｜口径：你的手牌（单牌条件频率，与下方频率表一致）'
+        : `｜口径：同类别组合平均（${cell.n || 0} 个组合）`;
+      const tip = `${classLabel(i, j)}｜主策略 ${st.name} ${(vals[top] * 100).toFixed(0)}%｜弃 ${(vals.fold * 100).toFixed(0)}% / 跟 ${(vals.call * 100).toFixed(0)}% / 加 ${(vals.raise * 100).toFixed(0)}%${scopeTip}${cards ? '｜' + cards : ''}`;
+      const focusRing = isFocus ? ' outline:2px solid #1c2330;outline-offset:-2px;' : '';
       // V1.19 点击下钻：格子携带类别索引，由 app.js 全局委托打开花色频率详情
-      html += `<div class="cell" data-act="freqCell" data-i="${i}" data-j="${j}" role="button" tabindex="0" aria-label="${classLabel(i, j)} 频率详情" style="background:${bg};color:${st.fg};${focusRing}" title="${tip.replace(/"/g, '')}"><span class="cl">${classLabel(i, j)}</span></div>`;
+      html += `<div class="cell" data-act="freqCell" data-i="${i}" data-j="${j}" role="button" tabindex="0" aria-label="${classLabel(i, j)} 频率详情" style="background:${fill.bg};color:${st.fg};${focusRing}" title="${tip.replace(/"/g, '')}"><span class="cl">${classLabel(i, j)}</span></div>`;
     }
   }
   html += '</div></div>';
   // 图例：三色策略 + 标注规则
   html += `<div class="strat-legend" style="margin-top:7px">`
     + Object.keys(STRAT_STYLE).map(k => { const s = STRAT_STYLE[k]; return `<span><i style="background:${s.bg};color:${s.fg}">${s.letter}</i>${s.name}</span>`; }).join('')
-    + `<span class="tiny muted">格内=手牌类别 · 底色=主策略 · 斜分=混合策略（两色=两个动作） · 蓝框=你的手牌 · 点击看花色频率</span></div>`;
+    + `<span class="tiny muted">底色=三路频率占比：斜分左上红=加注、中蓝=跟注、右下灰=弃牌，带宽即占比（例 80% 跟注 = 蓝色占 8 成）· 黑框=你的手牌（单牌口径，与频率表一致）· 点击看花色频率</span></div>`;
   // 分组说明：按牌型区域解释为何这样分
   if (opts.note) html += `<div class="tiny muted" style="margin-top:6px;line-height:1.5">${opts.note}</div>`;
   container.innerHTML = html;
