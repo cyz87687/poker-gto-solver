@@ -1,22 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel } from './cards.js?v=1.31.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.32.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.31.0';
+} from './hand.js?v=1.32.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.31.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.31.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.31.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.31.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.31.0';
-import { rangesForDecision } from './range-by-action.js?v=1.31.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.31.0';
+} from './db.js?v=1.32.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.32.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.32.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.32.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.32.0';
+import { rangesForDecision } from './range-by-action.js?v=1.32.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.32.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -102,7 +102,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.31.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.32.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -761,11 +761,17 @@ function riverLessonHtml(r) {
   const whyLine = L.bluffCatchOk
     ? `你能赢 <b>${eqPct}%</b>，只要 ${needPct}% 就不亏 —— 赢面够，跟注长期是赚的`
     : `你只能赢 <b>${eqPct}%</b>，要 ${needPct}% 才回本 —— 赢面不够，跟注长期是亏的`;
+  /* V1.32：赢面与门槛只差零点几个百分点时，明确标注「临界」——
+   * 模型本身有 ±3~5pp 噪声，这种手牌不该用「弃/跟」这种确定性口吻下结论。 */
+  const edgeGap = Math.abs((L.heroEquity != null ? L.heroEquity : 0) - (L.needPct || 0)) * 100;
+  const edgeNote = edgeGap < 2.5
+    ? `注意：你的赢面与回本线只差 <b>${edgeGap.toFixed(1)}</b> 个百分点，属于临界情形 —— 模型本身有百分之几的误差，这一手「跟还是弃」不宜当成定论，实盘按牌桌体感调整。`
+    : '';
   const mdfLine = `他这一注是在「卖保险」：只要你一被下注就弃，他手里哪怕 7-2 这种最烂的牌，推出来也能白捡一个底池 —— 你会被反复打劫。`
     + `所以数学上你必须至少留 <b>${mdfPct}%</b> 的牌继续打，这个下限叫最低防守频率（MDF）。`
     + `<span class="muted">注意：${mdfPct}% 说的是「整副牌里该留多少」，不是「这一手该不该跟」；这一手只看第 ① 条。</span>`;
   const streetNote = L.streetSteps > 0
-    ? `而且这手已经<b>一路加注打到河牌</b>：能跟到底还敢下注的牌，是被反复筛过的 —— 假货越筛越少，现在只剩 <b>${(L.bluffFrac * 100).toFixed(1)}%</b>，所以抓诈要比翻牌时更谨慎。`
+    ? `而且这手已经<b>一路加注打到河牌</b>：能跟到底还敢下注的牌，是被反复筛过的 —— 假货越筛越少，他这一注里诈唬只占 <b>${L.betTotalCombos ? ((L.bluffCombos / L.betTotalCombos) * 100).toFixed(1) : (L.bluffFrac * 100).toFixed(1)}%</b>，所以抓诈要比翻牌时更谨慎。`
     : '';
   const archLine = (() => {
     if ((r.mode || 'gto') !== 'exploit') {
@@ -788,6 +794,7 @@ function riverLessonHtml(r) {
       <span class="v-word">${esc(topWord)}</span>
       <span class="v-why">${whyLine}${topFreq != null ? ` · 这手牌的推荐频率 ${topFreq}%` : ''}</span>
     </div>
+    ${edgeNote ? `<div class="lesson-edge">${edgeNote}</div>` : ''}
     <div class="lesson-sec"><b>① 先算这笔账</b>
       <div>桌上堆着 <b>${fmt(L.pot, 1)}</b> BB —— 这个数<b>已经包含</b>他刚推进来的 ${fmt(L.bet, 1)} BB。你再放 <b>${fmt(L.bet, 1)}</b> BB 进去就能开牌，开完锅里一共 <b>${fmt(potAll, 1)}</b> BB。</div>
       <div>说白了就是：<b>花 ${fmt(L.bet, 1)} 抢 ${fmt(L.pot, 1)}</b>。赢一把净进 ${fmt(L.pot, 1)}，输一把亏 ${fmt(L.bet, 1)} —— 赢 1 把能抵 ${odds.toFixed(1)} 把输的。</div>
@@ -795,10 +802,10 @@ function riverLessonHtml(r) {
     </div>
     <div class="lesson-sec"><b>② 为什么不能见注就弃</b><div>${mdfLine}</div>${streetNote ? `<div style="margin-top:4px">${streetNote}</div>` : ''}</div>
     <div class="lesson-sec"><b>③ 他这一注，手里都是什么牌</b>
-      <div class="tiny muted" style="margin-bottom:5px">把他的手牌按河牌真实牌力从强到弱排成一条线，两头切出来，就是他现在会下注的牌：</div>
+      <div class="tiny muted" style="margin-bottom:5px">下面就是他这一注真正会用的牌 —— <b>两对及以上是真货，最弱的高张是假货</b>，其余牌他不拿来做这注：</div>
       <div><span class="lesson-tag val">真货 · ${L.valueCombos} 组合</span>${valueHtml}</div>
       <div style="margin-top:5px"><span class="lesson-tag bluf">假货 · ${L.bluffCombos} 组合</span>${bluffHtml}</div>
-      <div class="tiny muted" style="margin-top:6px">你要抓的就是「假货」这一堆：假货够多，跟注才划算。名字后的数字是该类组合数（每组只列前 8 类，合计见标签），<b>粗体</b>是他此刻的实际成牌 —— 比如三梅花面上 J2s 其实是同花，不是垃圾牌。<b>同一个起手牌（如 KJs）会按花色拆开</b>：凑成同花的那几张算真货、没凑成的算假货，所以两边都可能出现同一个名字。切分口径：按河牌穷举权益从高到低，真货取前 ${(L.valueFrac * 100).toFixed(0)}%、假货取最末 ${(L.bluffFrac * 100).toFixed(0)}%。悬停可看每类的权益和具体花色。</div>
+      <div class="tiny muted" style="margin-top:6px">你要抓的就是「假货」这一堆：假货够多，跟注才划算。名字后的数字是该类组合数（每组只列前 8 类，合计见标签），<b>粗体</b>是他此刻的实际成牌 —— 比如三梅花面上 J2s 其实是同花，不是垃圾牌。<b>同一个起手牌（如 KJs）会按花色拆开</b>：凑成同花的那几张算真货、没凑成的算假货，所以两边都可能出现同一个名字。切分口径：${esc(L.betRule || `按河牌穷举权益从高到低，真货取前 ${(L.valueFrac * 100).toFixed(0)}%、假货取最末 ${(L.bluffFrac * 100).toFixed(0)}%`)}；这 ${L.betTotalCombos != null ? L.betTotalCombos : L.valueCombos + L.bluffCombos} 个组合就是他这一注真正会用的牌（占他范围 ${L.totalCombos ? ((L.betTotalCombos / L.totalCombos) * 100).toFixed(0) : '—'}%）。悬停可看每类的权益和具体花色。</div>
     </div>
     <div class="lesson-sec"><b>④ 换个对手怎么调</b><div>${archLine}</div></div>
   </div>`;
@@ -1017,7 +1024,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.31.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.32.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -1396,6 +1403,43 @@ function rangeGridHtml(matrix) {
 function statLine(k, v) { return `<div class="stat-line"><span class="muted">${esc(k)}</span><span>${esc(v)}</span></div>`; }
 
 /* ---------------- 结果页 ---------------- */
+/**
+ * V1.32：对手范围清单 —— 把「由翻前行动反推」出来的对手范围逐类别列出。
+ * 起因：老大核对 AsJs 三枪那手时发现 Villain 范围里出现了 AA/KK/QQ/AK ——
+ * 但对手翻前只 call（没有 3bet），这些牌不可能在他范围里。清单让「范围是什么」一眼可见。
+ */
+function villainRangeListHtml(job, r) {
+  const m = r && r.ranges && r.ranges.villain;
+  if (!m) return '';
+  const combos = matrixToCombos(m, [], 0.02, 1326);
+  if (!combos.length) return '';
+  const byClass = new Map();
+  for (const c of combos) {
+    const r1 = c[0] % 13, r2 = c[1] % 13, s1 = Math.floor(c[0] / 13), s2 = Math.floor(c[1] / 13);
+    const hi = Math.max(r1, r2), lo = Math.min(r1, r2);
+    const label = r1 === r2 ? RANKS[hi] + RANKS[lo] : RANKS[hi] + RANKS[lo] + (s1 === s2 ? 's' : 'o');
+    byClass.set(label, (byClass.get(label) || 0) + 1);
+  }
+  const rows = [...byClass.entries()].map(([label, n]) => {
+    const hi = RANKS.indexOf(label[0]);
+    const lo = label.length === 2 ? hi : RANKS.indexOf(label[1]);
+    const suited = label.length === 3;
+    return { label, n, s: rankStrength(hi, lo, suited && hi > lo) };
+  }).sort((a, b) => b.s - a.s || a.label.localeCompare(b.label));
+  const wi = (job && job.req && job.req.rangeWidthInfo) || null;
+  const note = (job && job.req && job.req.rangeNote) || '';
+  const top = wi && wi.excludedTop && wi.excludedTop.length ? wi.excludedTop : null;
+  const pct = combos.length / 1326 * 100;
+  return `<div class="rl-box">
+    <div class="rl-hd"><b>对手范围（按翻前行动反推）</b>
+      <span class="tiny muted">${wi ? `档位 <b>${esc(wi.tier || '—')}</b> · 目标宽度 ${fmt(wi.pct, 1)}%` : '按位置预设'}</span>
+      <span class="pill">${combos.length} 组合 · ${fmt(pct, 1)}%</span></div>
+    ${note ? `<div class="rl-note">${esc(note)}</div>` : ''}
+    ${top ? `<div class="rl-note rl-top">顶端已剔除（对手未再加注，这些牌不在他范围里）：<b>${esc(top.join(' '))}</b></div>` : ''}
+    <div class="rl-chips">${rows.map(x => `<span class="rl-chip">${esc(x.label)}<em>${x.n}</em></span>`).join('')}</div>
+    <div class="tiny muted" style="margin-top:6px">数字 = 该类别的花色组合数；按牌力从强到弱排列。这是求解时真正使用的对手范围，下方热力图与结果输出均基于它。</div>
+  </div>`;
+}
 /* V1.19 频率下钻：从当前结果/当前 tab 定位到实际显示的那张策略网格 */
 /* V1.31：翻前没有 13×13 手牌类别网格（strategyHeatFor 仅在 board 非空时构造），
  * 统一走 strategyGrid 判空，取不到就是 null —— 不能再靠 `!strat` 判空（空数组是真值）。 */
@@ -1523,6 +1567,10 @@ function renderResult(id) {
     ${pend ? `<div class="action-item click ${pend.index === job.params.decisionIndex ? 'on' : ''}" data-act="resDecision" data-id="${esc(job.id)}" data-v="${pend.index}">
       <span class="st">下一步</span><span class="ac">Hero 待应对 ${fmt(pend.toCall, 1)} BB</span>${pend.index === job.params.decisionIndex ? '<span class="tag">当前</span>' : ''}</div>` : ''}
   </div><div class="tiny muted" style="margin-top:6px">点击 Hero 决策可切换复盘节点（重新求解）</div></div>
+  <div class="card heat-card"><h2>范围热力图 · Hero 策略分区 与 Villain 范围</h2>
+    ${villainRangeListHtml(job, r)}
+    <div class="grid heat-2col"><div id="heatHero"></div><div id="heatVillain"></div></div>
+    <div class="tiny muted" style="margin-top:8px">按 13×13 手牌类别聚合：F=弃牌 / C=跟注 / R=加注，纯策略标字母、混合策略标频率；悬停看完整花色与三路频率。<b>点击格子</b>弹出花色组合频率详情；点击上方色块查看该动作的手牌类别分布。分组：对角线=对子，右上=同花，左下=非同花。</div></div>
   <div class="card"><div class="card-title"><h2>${tab === 'exploit' ? '剥削路线输出' : '均衡输出'}</h2><span class="pill">EV 单位：BB</span></div>
     <div class="tiny muted" style="margin-bottom:6px">频率按你的手牌 ${shown.focus ? esc(shown.focus.cards.join(' ')) : ''} 的条件策略；EV 为全范围动作平均值。</div>
     ${freqOverviewHtml(freqItems(shown.actions), shown.focus ? freqItems(shown.actions, shown.focus) : null, { clickable: !!strategyGrid(r, tab === 'gto' && !!r.gtoActions) })}
@@ -1556,8 +1604,6 @@ function renderResult(id) {
   </div>
   ${r.mode === 'exploit' ? renderExploitBlock(r, tab) : ''}
   ${r.gtoActions && tab === 'exploit' ? renderCompareTable(r) : ''}
-  <div class="card heat-card"><h2>范围热力图 · Hero 策略分区</h2><div class="grid heat-2col"><div id="heatHero"></div><div id="heatVillain"></div></div>
-    <div class="tiny muted" style="margin-top:8px">按 13×13 手牌类别聚合：F=弃牌 / C=跟注 / R=加注，纯策略标字母、混合策略标频率；悬停看完整花色与三路频率。<b>点击格子</b>弹出花色组合频率详情；点击上方色块查看该动作的手牌类别分布。分组：对角线=对子，右上=同花，左下=非同花。</div></div>
   <div class="card"><h2>路线预览</h2><div class="small muted">选择动作后，采样一张后续公共牌并快解下一条街（不预展开全树）。</div>
     <div class="chips" style="margin-top:8px">${(r.actions || []).map((a, i) => `<button class="chip" data-act="resPreview" data-id="${esc(job.id)}" data-v="${i}">${esc(a.label || a.type)}</button>`).join('')}</div>
     <div id="previewBox" style="margin-top:8px">${previewResult ? renderPreview(previewResult) : ''}</div></div>
@@ -2411,9 +2457,9 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.31.0 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.32.0 · 翻前 / 翻后';
   render();
-  // V1.31.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
+  // V1.32.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。
   // 关键：seed 模块 276KB 动态 import 不能阻塞首屏 render —— 否则「新建复盘」向导的初始化
   // 会被推迟到 import 完成，测试/用户在此窗口内的操作会丢失。故放在 render 之后异步执行；

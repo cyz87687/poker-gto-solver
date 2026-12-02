@@ -19,8 +19,8 @@
  * 设计约束：仅用于本次求解；不写回 hand.ranges，不改动 IndexedDB 已录数据。
  * Hero 手牌已知，其范围保持原样，避免手牌条件频率因手牌被排除而退化。
  */
-import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength } from './cards.js?v=1.31.0';
-import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.31.0';
+import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS } from './cards.js?v=1.32.0';
+import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.32.0';
 
 /** 52 choose 2 —— 全范围组合总数，宽度百分比以此为分母 */
 export const TOTAL_COMBOS = 1326;
@@ -358,7 +358,13 @@ export function preflopCallerInfo(hand, side, decisionIndex = Infinity) {
     }
   }
   if (!called || raised || !opener) return null;
-  return { opener, openerPos: sidePos(hand, opener.side), responderPos: sidePos(hand, target), callAmountBB: 0 };
+  /* V1.32：开池方可能是第三方位置（如 UTG open、CO 冷跟注、Hero/BTN 在后位），
+   * 这时 sidePos(hand,'other') 取不到位置 → 宽度修正里的「开池方位置乘子」会静默失效。
+   * 改为直接用行动记录里的 actor 位置标签。 */
+  const openerPos = (opener.side === 'other'
+    ? String(opener.actor || '').toUpperCase()
+    : sidePos(hand, opener.side)) || String(opener.actor || '').toUpperCase();
+  return { opener, openerPos, responderPos: sidePos(hand, target), callAmountBB: 0 };
 }
 
 /** 冷跟注目标宽度（绝对全范围 %） */
@@ -386,12 +392,96 @@ export function buildColdCallRangeMatrix(hand, decisionIndex = Infinity, opts = 
   if (!presetCombos) return null;
   const t = targetColdCallPct(info, { bb: hand?.stakes?.bb, stackBB: opts.stackBB, styleWidth: opts.styleWidth });
   const targetCombos = Math.max(1, Math.round(t.pct / 100 * TOTAL_COMBOS));
-  if (targetCombos >= presetCombos) return null; // 预设已比目标更窄 → 无需收窄
-  const matrix = narrowRangeTop(base, targetCombos / presetCombos);
+  /* ---------------- V1.32：改用「平跟倾向表」选取类别 ----------------
+   * V1.29 用 narrowRangeTop 从位置预设里取「最强的 N 组合」，于是 AA/KK/QQ/AK
+   * 全部留在冷跟注范围里 —— 物理上矛盾：这些牌面对开池会 3bet，不会平跟。
+   * 而按强度序取连续带也不可行：强度序把 A9o 排在 66 之前、把 54s 排在 44 之前，
+   * 与 GTO 平跟图谱（88-22、87s-54s、AJ/AT 宽子跟注；A9o/54o 弃牌）不符。
+   * 改法：逐类别给「平跟倾向」权重（0 = 不会平跟），按权重降序累计到目标宽度 ——
+   * 位置越差、开池方越强，最弱的平跟牌自然先掉出宽度。 */
+  const posF = F_COLDCALL_POS[RESPONDER_CLASS[info.responderPos]] ?? 0.85;
+  const openerF = F_COLDCALL_OPENER[OPENER_CLASS[info.openerPos]] ?? 1;
+  const f = posF * openerF * (Number(opts.styleWidth) || 1);
+  const classes = [];
+  for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
+    const w0 = coldCallClassWeight(i, j);
+    if (w0 <= 0) continue;
+    classes.push({ i, j, w: w0 * f, combos: i === j ? 6 : (i > j ? 4 : 12) });
+  }
+  if (!classes.length) return null;
+  classes.sort((a, b) => b.w - a.w || (b.i - a.i) || (b.j - a.j));
+  const matrix = emptyMatrix();
+  let acc = 0;
+  const used = [];
+  for (const c of classes) {
+    if (acc + c.combos > targetCombos) break;   // 装不下即停：不超目标宽度
+    matrix[c.i][c.j] = c.w;
+    acc += c.combos;
+    used.push({ label: classLabelOf(c.i, c.j), combos: c.combos, w: c.w });
+  }
+  if (!acc) return null;
   return {
     matrix, info, target: t, targetCombos, presetCombos,
-    actualCombos: matrixToCombos(matrix, [], 0.02, TOTAL_COMBOS).length
+    actualCombos: acc, classes: used,
+    // 顶端被剔除的「会再加注」类别（供 UI 如实说明为什么没有 AA/KK）
+    excludedTop: coldCallExcludedTop()
   };
+}
+
+/* ---------------- V1.32：平跟倾向表（锚点 = CO 面对 BTN 开池 2.5~3x，100bb） ---------------- */
+/**
+ * 权重含义：该类别「平跟（冷跟注）」的倾向，0 = 不会平跟
+ *   · 权重 0 且很强（AA/KK/QQ/AK）→ 面对开池会再加注，绝不平跟
+ *   · 权重 0 且很弱（A8o 以下、K9o 以下等）→ 面对开池直接弃牌
+ * 非同花里 A8o 及以下默认 0（表内未列出的即为 0）。
+ */
+const COLDCALL_PAIR_W = {
+  '2': 0.10, '3': 0.20, '4': 0.35, '5': 0.55, '6': 0.75, '7': 0.95, '8': 1.00,
+  '9': 0.85, 'T': 0.70, 'J': 0.50, 'Q': 0.30, 'K': 0, 'A': 0
+};
+const COLDCALL_SUITED_W = {
+  'AK': 0, 'AQ': 0.50, 'AJ': 0.90, 'AT': 1.00, 'A9': 0.95, 'A8': 0.80, 'A7': 0.70,
+  'A6': 0.60, 'A5': 0.60, 'A4': 0.35, 'A3': 0.25, 'A2': 0.20,
+  'KQ': 0.85, 'KJ': 0.95, 'KT': 0.85, 'K9': 0.75, 'K8': 0.60, 'K7': 0.45, 'K6': 0.35,
+  'K5': 0.30, 'K4': 0.20, 'K3': 0.15, 'K2': 0.10,
+  'QJ': 0.90, 'QT': 0.70, 'Q9': 0.55, 'Q8': 0.40, 'Q7': 0.30, 'Q6': 0.20, 'Q5': 0.15,
+  'Q4': 0.10, 'Q3': 0.10, 'Q2': 0.05,
+  'JT': 0.80, 'J9': 0.60, 'J8': 0.40, 'J7': 0.25, 'J6': 0.15, 'J5': 0.15, 'J4': 0.10,
+  'J3': 0.05, 'J2': 0.05,
+  'T9': 0.60, 'T8': 0.40, 'T7': 0.20, 'T6': 0.15, 'T5': 0.10, 'T4': 0.05, 'T3': 0.05, 'T2': 0.05,
+  '98': 0.45, '87': 0.30, '76': 0.25, '65': 0.20, '54': 0.15, '43': 0.05, '32': 0.05, '23': 0.05
+};
+const COLDCALL_OFFSUIT_W = {
+  'AQ': 0.70, 'AJ': 0.60, 'AT': 0.30, 'A9': 0.10,
+  'KQ': 0.50, 'KJ': 0.25, 'KT': 0.10,
+  'QJ': 0.35, 'QT': 0.15,
+  'JT': 0.20,
+  'T9': 0.05
+};
+/** 类别 (i,j) 的平跟倾向（0 = 不会平跟）。矩阵约定：i===j 对子，i>j 同花，i<j 非同花。 */
+export function coldCallClassWeight(i, j) {
+  if (i === j) return COLDCALL_PAIR_W[RANKS[i]] ?? 0;
+  const hi = Math.max(i, j), lo = Math.min(i, j);
+  const key = RANKS[hi] + RANKS[lo];
+  return i > j ? (COLDCALL_SUITED_W[key] ?? 0) : (COLDCALL_OFFSUIT_W[key] ?? 0);
+}
+function classLabelOf(i, j) {
+  if (i === j) return RANKS[i] + RANKS[j];
+  return RANKS[Math.max(i, j)] + RANKS[Math.min(i, j)] + (i > j ? 's' : 'o');
+}
+/** 顶端「会再加注」段：面对开池会 3bet / 加注的牌，绝不平跟（故平跟倾向为 0）。
+ *  QQ / JJ / TT / 99 / AQs / AQo 在图谱里是混合档（部分平跟、部分再加注），
+ *  由平跟倾向表里的非零权重表达，不列入本清单。 */
+const COLDCALL_RAISE_SEGMENT = ['AA', 'KK', 'AKs', 'AKo'];
+/** 顶端被剔除的「会再加注」类别（供 UI 说明为什么范围里没有 AA/KK） */
+function coldCallExcludedTop() {
+  return COLDCALL_RAISE_SEGMENT.filter(lbl => {
+    if (lbl.length === 2) return (COLDCALL_PAIR_W[lbl[0]] ?? 0) === 0;
+    const r0 = RANKS.indexOf(lbl[0]), r1 = RANKS.indexOf(lbl[1]);
+    const key = r0 > r1 ? lbl[0] + lbl[1] : lbl[1] + lbl[0];
+    const tbl = lbl.endsWith('s') ? COLDCALL_SUITED_W : COLDCALL_OFFSUIT_W;
+    return (tbl[key] ?? 0) === 0;
+  });
 }
 
 /**
@@ -451,10 +541,13 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
     ? `对手 ${info.openerPos} 开池（${t.openRel.toFixed(2)}x）· 冷跟注`
     : info.tier === 2
       ? `对手 ${info.openerPos} 开池（${t.openRel.toFixed(2)}x）`
-      : `对手 ${info.tierLabel}（对 ${info.openerPos} ${t.openRel.toFixed(2)}x 开池）`;
-  const note = `${head}· 范围收窄至全范围 ${t.pct.toFixed(1)}%`
+      : `对手 ${info.tierLabel}（对 ${info.openerPos} ${t.openRel.toFixed(2)}x 开池）`;  // V1.32：冷跟注方没有顶端范围 —— 面对开池会再加注的牌（AA/KK/QQ/AK 等）不会平跟
+  const topNote = kind === 'coldcall' && built.excludedTop && built.excludedTop.length
+    ? ` · 已剔除顶端再加注段（${built.excludedTop.join(' ')}：对手未再加注，这些牌不在他范围里）`
+    : '';
+  const note = `${head} · 范围收窄至全范围 ${t.pct.toFixed(1)}%`
     + `（GTO 基准 ${t.basePct.toFixed(1)}% × 结构修正 ${t.f.toFixed(2)} × 风格 ×${t.styleWidth.toFixed(2)}）`
-    + `· 实际 ${built.actualCombos} 组合 / ${TOTAL_COMBOS}`;
+    + ` · 实际 ${built.actualCombos} 组合 / ${TOTAL_COMBOS}${topNote}`;
   return {
     hero, villain: built.matrix, villainLevel: level, heroGate,
     fraction: built.targetCombos / built.presetCombos,
@@ -466,6 +559,7 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
       kind,
       openerPos: info.openerPos, responderPos: info.responderPos,
       openRel: t.openRel, raiseRel: t.raiseRel,
+      excludedTop: kind === 'coldcall' ? (built.excludedTop || []) : [],
       targetCombos: built.targetCombos, actualCombos: built.actualCombos, totalCombos: TOTAL_COMBOS
     }
   };

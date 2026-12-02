@@ -20,7 +20,7 @@ import {
 import {
   rangesForDecision, preflopRaiseLevel, raiseLevelFraction, narrowRangeTop, applyArchetypeToRange,
   preflopRaiseTier, archetypeWidth, targetWidthPct, TOTAL_COMBOS,
-  preflopCallerInfo, targetColdCallPct
+  preflopCallerInfo, targetColdCallPct, coldCallClassWeight
 } from '../js/range-by-action.js';
 import {
   actionKind, freqItems, comboCodesForClass, comboKey, threeWay,
@@ -1140,9 +1140,18 @@ River: [Kh7s2cTsAc]  BB bet 39.1`;
   ok('[V1.18] 权益与抓诈门槛自洽（bluffCatchOk 与权益/门槛比较一致）',
     L && L.bluffCatchOk === (L.heroEquity >= L.needPct),
     'eq=' + (L && L.heroEquity) + ' need=' + (L && L.needPct) + ' ok=' + (L && L.bluffCatchOk));
-  ok('[V1.18] 价值区/诈唬区按权益切分且价值权益更高',
-    L && L.value.length > 0 && L.bluff.length > 0 && L.value[0].eq > L.bluff[0].eq,
-    'valTop=' + (L && L.value[0].label + ':' + L.value[0].eq) + ' bluffTop=' + (L && L.bluff[0].label + ':' + L.bluff[0].eq));
+  /* V1.32：教学拆解改为展示求解器**真正使用**的下注范围（真货带 / 假货带），
+   * 不再是旧口径「按权益 75%/25% 在全范围两头切」—— 价值带的划分依据从「权益排序」
+   * 变成「模型切分依据（牌力档位 / 河牌成牌力）」，故「价值区权益必然更高」不再成立，
+   * 改为断言：① 两带按 (类别|成牌) 不重叠；② 与求解器的下注范围完全一致。 */
+  ok('[V1.18] 价值区与诈唬区按 (类别|成牌) 不重叠',
+    L && L.value.length > 0 && L.bluff.length > 0
+      && !L.value.some(g => L.bluff.some(h => h.label === g.label && h.madeHand === g.madeHand)),
+    L && `val=${L.value.length} bluff=${L.bluff.length}`);
+  ok('[V1.18] 教学拆解与求解器实际下注范围一致（V1.32）',
+    L && g18.focus.conditional && L.betTotalCombos === L.valueCombos + L.bluffCombos
+      && g18.focus.conditional.betCombos === L.betTotalCombos,
+    `lesson=${L && L.valueCombos}+${L && L.bluffCombos} model=${g18.focus.conditional && g18.focus.conditional.betCombos}`);
   ok('[V1.18] QJs 在 A-K-T 河牌是顺子价值（真实权益 > 0.9），非诈唬',
     L && L.value.some(g => g.label === 'QJs' && g.eq > 0.9) && !L.bluff.some(g => g.label === 'QJs'));
   ok('[V1.18] 教学组合带完整花色示例', L && L.value[0].examples.length > 0 && /^[2-9TJQKA][cdhs][2-9TJQKA][cdhs]$/.test(L.value[0].examples[0]), 'ex=' + (L && L.value[0].examples[0]));
@@ -1735,10 +1744,16 @@ River: [Ac5d9c7c2h]  CO bet 29.5`;
     L28 && near(L28.pot, 73.5, 0.2) && near(L28.bet, 29.5, 0.01)
       && near(L28.needPct, 29.5 / (73.5 + 29.5), 1e-3),
     L28 ? `pot=${L28.pot} bet=${L28.bet} need=${L28.needPct}` : 'no lesson');
-  ok('[V1.28/V1.29] 对下注范围权益 ≥ 门槛 → 跟注为正 EV（冷跟注收窄后 eqCall≈30.8%）',
-    c28 && c28.eqCall >= need28 - 0.01 && c28.eqCall < 0.45
-      && L28.bluffCatchOk === true,
-    c28 ? `eqCall=${c28.eqCall} need=${need28.toFixed(3)}` : 'no conditional');
+  /* V1.32：对手范围修正后（冷跟注范围去掉顶端再加注段），赢面与门槛的关系发生翻转 ——
+   * 断言改为锁定「口径正确」而非固定结论：
+   *   ① 权益必须用「下注范围」而非全范围（eqCall 27.6% ≪ 全范围 68%）；
+   *   ② 结论必须与门槛比较一致（赢面低于门槛 → 判定弃牌）。 */
+  ok('[V1.28/V1.32] 权益口径用「下注范围」而非全范围（eqCall ≪ 全范围权益）',
+    c28 && c28.eqCall < 0.45 && L28.heroEquityAllRange > 0.6 && c28.eqCall < L28.heroEquityAllRange - 0.2,
+    c28 ? `eqCall=${c28.eqCall} 全范围=${L28.heroEquityAllRange}` : 'no conditional');
+  ok('[V1.32] 赢面低于抓诈门槛 → 判定为弃牌（结论与门槛比较一致）',
+    c28 && c28.eqCall < need28 && L28.bluffCatchOk === false,
+    c28 ? `eqCall=${c28.eqCall} need=${need28.toFixed(3)} bluffCatchOk=${L28.bluffCatchOk}` : 'no conditional');
   /* V1.29：对手为「CO 冷跟注 BTN open」，翻前范围被收窄至 ~11%（不含 J2s），
    * 因此 J2s 不再出现在河牌拆解里 —— 这是本次修复的核心目标，断言锁定该语义。 */
   ok('[V1.29] 冷跟注收窄后河牌拆解不再含 J2s/Q6s（翻前进不来）',
@@ -1837,6 +1852,88 @@ Flop: [Ac5d9c]  BB bet 12.6`;
     return 'f=' + (t.fold * 100).toFixed(0) + '% c=' + (t.call * 100).toFixed(0) + '% r=' + (t.raise * 100).toFixed(0) + '%';
   })());
   ok('[V1.29] 跟注门槛物理口径仍为 29.5/103 ≈ 28.6%', Math.abs(need29 - 0.286) < 0.002, need29.toFixed(4));
+}
+
+/* ---------------- V1.32：冷跟注范围去顶端（平跟倾向表） ---------------- */
+console.log('\n[V1.32] 冷跟注范围剔除顶端再加注段（平跟倾向表）');
+{
+  const HH32 = `# PokerGTO HH v1
+Game: NLHE
+Stakes: SB=1 BB=2
+Table: 9max
+Hero: BTN [AsJs]
+Stacks: Hero=100 Villain=100 (BB)
+Preflop:  BTN raise 3.5, CO call 3.5`;
+  const h32 = parseHH(HH32).hand;
+  const idx32 = h32.actions.length;
+  const rg32 = rangesForDecision(h32, idx32, { mode: 'gto', archetype: 'tag', intensity: 1, stackBB: 86 });
+  const combos32 = matrixToCombos(rg32.villain, [], 0.02, TOTAL_COMBOS);
+  const label32 = c => {
+    const r1 = c[0] % 13, r2 = c[1] % 13, s1 = Math.floor(c[0] / 13), s2 = Math.floor(c[1] / 13);
+    const RANKS32 = '23456789TJQKA';
+    const hi = Math.max(r1, r2), lo = Math.min(r1, r2);
+    return r1 === r2 ? RANKS32[hi] + RANKS32[lo] : RANKS32[hi] + RANKS32[lo] + (s1 === s2 ? 's' : 'o');
+  };
+  const cls32 = new Set(combos32.map(label32));
+  // ① 顶端再加注段必须不在范围里（老大指出：翻前没 3bet，说明没有顶端范围）
+  ok('[V1.32] 冷跟注范围不含 AA/KK/QQ/JJ/AK（顶端会再加注，不会平跟）',
+    !['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo'].some(x => cls32.has(x)),
+    [...cls32].filter(x => ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo'].includes(x)).join(' ') || '(已剔除)');
+  ok('[V1.32] 范围说明写明剔除顶端（excludedTop = AA KK AKs AKo）',
+    Array.isArray(rg32.widthInfo.excludedTop) && rg32.widthInfo.excludedTop.join(' ') === 'AA KK AKs AKo',
+    JSON.stringify(rg32.widthInfo.excludedTop));
+  ok('[V1.32] 口径说明文案含「已剔除顶端再加注段」', /已剔除顶端再加注段/.test(rg32.note), rg32.note.slice(-60));
+  // ② 典型平跟类别应在范围里
+  ok('[V1.32] 范围含典型平跟类别（AJs/ATs/KQs/QJs/AQo/AJo/KQo/99）',
+    ['AJs', 'ATs', 'KQs', 'QJs', 'AQo', 'AJo', 'KQo', '99'].every(x => cls32.has(x)),
+    [...cls32].join(' '));
+  // ③ 弱牌不因「取最强 N 组合」而混入（V1.29 的老实现正是取最强 → AA 全进）
+  ok('[V1.32] 弱牌不进池（A9o/K9o/QTo/KTo 等 0 权重类别被排除）',
+    !['A9o', 'K9o', 'QTo', 'KTo', 'J9o', 'T9o'].some(x => cls32.has(x)),
+    [...cls32].filter(x => ['A9o', 'K9o', 'QTo', 'KTo', 'J9o', 'T9o'].includes(x)).join(' ') || '(无)');
+  // ④ 宽度仍在 GTO 合理区且不超目标宽度
+  ok('[V1.32] 宽度合理（9%~13% 全范围）且不超目标宽度',
+    combos32.length / TOTAL_COMBOS >= 0.09 && combos32.length / TOTAL_COMBOS <= 0.13
+      && combos32.length <= rg32.widthInfo.targetCombos,
+    combos32.length + ' 组合 / ' + (combos32.length / TOTAL_COMBOS * 100).toFixed(1) + '%');
+  // ⑤ 位置越差 → 宽度越窄（跟注方位置乘子 + 开池方位置乘子作用在平跟倾向权重上）
+  const HH_EP = `# PokerGTO HH v1
+Game: NLHE
+Stakes: SB=1 BB=2
+Table: 9max
+Hero: BTN [AsJs]
+Stacks: Hero=100 Villain=100 (BB)
+Preflop:  UTG raise 3.5, CO call 3.5, BTN raise 8.0, CO call 8.0`;
+  const hEP = parseHH(HH_EP).hand;
+  const idxEP = hEP.actions.length;
+  const rgEP = rangesForDecision(hEP, idxEP, { mode: 'gto', archetype: 'tag', intensity: 1, stackBB: 86 });
+  const nEP = matrixToCombos(rgEP.villain, [], 0.02, TOTAL_COMBOS).length;
+  ok('[V1.32] 开池方更早（UTG）→ 冷跟注范围更窄', nEP < combos32.length && rgEP.widthInfo.kind === 'coldcall',
+    `EP=${nEP}（${rgEP.widthInfo.pct.toFixed(1)}%）vs BTN=${combos32.length}（${rg32.widthInfo.pct.toFixed(1)}%）`);
+  // ⑥ 加注方路径不受影响（3bet 场景仍是窄的顶端范围）
+  const HH3 = `# PokerGTO HH v1
+Game: NLHE
+Stakes: SB=1 BB=2
+Table: 6max
+Hero: BTN [AsJs]
+Stacks: Hero=100 Villain=100 (BB)
+Preflop:  BTN raise 3.5, BB raise 12.0, BTN call 8.5`;
+  const h3 = parseHH(HH3).hand;
+  const idx3 = h3.actions.length;
+  const rg3 = rangesForDecision(h3, idx3, { mode: 'gto', archetype: 'tag', intensity: 1, stackBB: 88 });
+  const c3 = matrixToCombos(rg3.villain, [], 0.02, TOTAL_COMBOS);
+  const cls3 = new Set(c3.map(label32));
+  ok('[V1.32] 3bet 路径仍走加注口径且保留顶端牌（AA 在其范围内）',
+    rg3.widthInfo.kind === 'raise' && cls3.has('AA'),
+    `kind=${rg3.widthInfo.kind} AA=${cls3.has('AA')}`);
+  // ⑦ 平跟倾向表：顶端再加注段为 0（不会平跟），典型平跟牌为正
+  //    矩阵约定：i===j 对子、i>j 同花、i<j 非同花；A=12 K=11 Q=10 J=9 T=8
+  ok('[V1.32] 平跟倾向表：AA/KK/AKs/AKo = 0，AJs/ATs/AQo 为正',
+    coldCallClassWeight(12, 12) === 0 && coldCallClassWeight(11, 11) === 0
+      && coldCallClassWeight(12, 11) === 0 && coldCallClassWeight(11, 12) === 0
+      && coldCallClassWeight(12, 9) > 0 && coldCallClassWeight(12, 8) > 0
+      && coldCallClassWeight(10, 12) > 0,
+    `AA=${coldCallClassWeight(12, 12)} AKs=${coldCallClassWeight(12, 11)} AJs=${coldCallClassWeight(12, 9)} AQo=${coldCallClassWeight(10, 12)}`);
 }
 
 /* ---------------- V1.30：位置范围预设审查 ---------------- */

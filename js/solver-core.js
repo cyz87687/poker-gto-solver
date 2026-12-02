@@ -7,11 +7,11 @@
 import {
   matrixToCombos, comboEquityVsRange, bucketize, buildEquityMatrix,
   deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel, comboClass, comboStrength
-} from './cards.js?v=1.31.0';
-import { applyArchetypeToRange } from './range-by-action.js?v=1.31.0';
+} from './cards.js?v=1.32.0';
+import { applyArchetypeToRange } from './range-by-action.js?v=1.32.0';
 import {
   ARCHETYPE_PARAMS, rangeConditionParams, foldToRaiseByStreet, streetAdjustedRangeCondition
-} from './archetypes.js?v=1.31.0';
+} from './archetypes.js?v=1.32.0';
 
 export const N_BUCKETS = 10;
 /* V1.15：画像参数集中到 archetypes.js，solver-core 与范围派生层共用同一份口径 */
@@ -593,9 +593,20 @@ function buildRiverLesson(req, heroCombos, villainCombos, villainEq, board, rang
   if (board.length !== 5 || !(facing > 0)) return null;
   const n = villainCombos.length;
   if (!n) return null;
-  const pairs = villainCombos.map((c, i) => ({ c, eq: villainEq[i] })).sort((a, b) => b.eq - a.eq);
-  const nVal = Math.max(1, Math.round(n * rangeCond.betValueFrac));
-  const nBluff = Math.max(0, Math.round(n * rangeCond.betBluffFrac));
+  /* V1.32：优先展示求解器**真正使用**的下注范围（focus.conditional 里的真货带 / 假货带），
+   * 而不是旧口径的「按 75%/25% 在全范围两头切」—— 后者与 V1.26 的河牌条件化脱节，
+   * 会出现「教学卡说 75/25、求解器实际只下注 29 个组合」的自相矛盾。 */
+  const eqIndex = new Map(villainCombos.map((c, i) => [c[0] * 1000 + c[1], i]));
+  const pickBy = list => list.map(c => {
+    const idx = eqIndex.get(c[0] * 1000 + c[1]);
+    return { c, eq: idx == null ? 0 : (villainEq[idx] || 0) };
+  }).sort((a, b) => b.eq - a.eq);
+  const condV = focus && focus.conditional && focus.conditional.betValueList;
+  const condB = focus && focus.conditional && focus.conditional.betBluffList;
+  const useCond = Array.isArray(condV) && Array.isArray(condB) && condV.length && condB.length;
+  const pairs = useCond ? pickBy(condV) : villainCombos.map((c, i) => ({ c, eq: villainEq[i] })).sort((a, b) => b.eq - a.eq);
+  const nVal = useCond ? pairs.length : Math.max(1, Math.round(n * rangeCond.betValueFrac));
+  const nBluff = useCond ? 0 : Math.max(0, Math.round(n * rangeCond.betBluffFrac));
   /* V1.28：河牌教学分组同时标注「起手牌类别」与「当前牌面的实际成牌牌力」。
    * 旧版只显示起手牌名（如 J2s / Q6s），在三梅花牌面 Ac5d9c7c2h 上，
    * Jc2c/Qc6c 实际是同花（真 nuts），却被读成「J2 垃圾牌也在价值区」。
@@ -632,13 +643,18 @@ function buildRiverLesson(req, heroCombos, villainCombos, villainEq, board, rang
   const eqBet = focus && focus.conditional && focus.conditional.eqCall != null ? focus.conditional.eqCall : null;
   const eqAll = focus && focus.equityVsVillainRange != null ? focus.equityVsVillainRange : null;
   const eq = eqBet != null ? eqBet : eqAll;
+  const valueList = useCond ? pairs : pairs.slice(0, nVal);
+  const bluffList = useCond ? pickBy(condB) : pairs.slice(-nBluff);
   return {
     pot: Math.round(pot * 10) / 10, bet: Math.round(facing * 10) / 10,
     needPct: Math.round(needPct * 1000) / 1000, mdf: Math.round(mdf * 1000) / 1000,
     heroEquity: eq, heroEquityAllRange: eqAll, bluffCatchOk: eq != null && eq >= needPct,
-    value: classify(pairs.slice(0, nVal), 'value'),
-    bluff: classify(pairs.slice(-nBluff), 'bluff'),
-    valueCombos: nVal, bluffCombos: nBluff, totalCombos: n,
+    value: classify(valueList, 'value'),
+    bluff: classify(bluffList, 'bluff'),
+    valueCombos: valueList.length, bluffCombos: bluffList.length, totalCombos: n,
+    // V1.32：下注范围占对手范围的比例 + 切分规则（教学卡据此说明「他这一注花多少牌」）
+    betTotalCombos: valueList.length + bluffList.length,
+    betRule: (focus && focus.conditional && focus.conditional.betRule) || '',
     valueFrac: rangeCond.betValueFrac, bluffFrac: rangeCond.betBluffFrac,
     polarization: Math.round((rangeCond.polarization || 0) * 100) / 100,
     streetSteps: rangeCond.streetSteps || 0
@@ -989,7 +1005,7 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
     const riverFullRange = board.length >= 5 && !req.villainRangeLocked
       && !narrowedByRaise
       && String(req.mode || 'gto').toLowerCase() !== 'exploit';
-    let betSet;
+    let betSet, betValueList = [], betBluffList = [], betRule = '';
     if (riverFullRange) {
       const valueCombos = vc.filter(c => catOf(c) >= 2);
       const bluffPool = vc.filter(c => catOf(c) === 0)
@@ -1002,6 +1018,10 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
       for (const c of bluffPool.slice(0, nBluff)) keys.add(c[0] * 1000 + c[1]);
       betSet = vc.filter(c => keys.has(c[0] * 1000 + c[1]))
         .sort((a, b) => eval7([...board, b[0], b[1]]) - eval7([...board, a[0], a[1]]));
+      // V1.32：把「真货带 / 假货带」显式带出去，供教学卡展示求解器真正使用的下注范围
+      betValueList = valueCombos.slice();
+      betBluffList = bluffPool.slice(0, nBluff);
+      betRule = '两对及以上为价值带 + 最弱高张按底池赔率配比当诈唬';
     } else {
       const clsMap = new Map();
       for (const c of vc) {
@@ -1020,6 +1040,12 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
       for (const g of clsList.slice(-nBluffCls)) for (const c of g.combos) betKeys.add(c[0] * 1000 + c[1]);
       betSet = vc.filter(c => betKeys.has(c[0] * 1000 + c[1]))
         .sort((a, b) => comboStrength(b[0], b[1]) - comboStrength(a[0], a[1]));
+      // 价值带与诈唬带的类别数之和可能超过总类别数（两带在中间段重叠）→ 诈唬带需扣掉重叠
+      const valKeys = new Set();
+      for (const g of clsList.slice(0, nValCls)) for (const c of g.combos) valKeys.add(c[0] * 1000 + c[1]);
+      betValueList = clsList.slice(0, nValCls).flatMap(g => g.combos);
+      betBluffList = clsList.slice(-nBluffCls).flatMap(g => g.combos).filter(c => !valKeys.has(c[0] * 1000 + c[1]));
+      betRule = `按牌力档位切分（价值带 ${Math.round(rc.betValueFrac * 100)}% / 诈唬带 ${Math.round(rc.betBluffFrac * 100)}%）`;
     }
     // 继续范围（旧口径兜底，仅当动作集里没有加注/全下时用于汇报 eqCont）
     const nCont = Math.max(1, Math.round(betSet.length * (rc.contTopFrac || 0.6)));
@@ -1234,6 +1260,10 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
     conditional = { eqCall: Math.round(eqCall * 1000) / 1000, eqCont: Math.round(eqCont * 1000) / 1000,
       impliedBB: Math.round(implied * 100) / 100, bestLabel: acts[best].label, evs: evs.map(v => Math.round(v * 100) / 100),
       betCombos: betSet.length, contCombos: contSet.length,
+      // V1.32：真实下注范围的真货带 / 假货带（教学卡据此展示，避免与模型脱节）
+      betValueList: betValueList.map(c => [c[0], c[1]]),
+      betBluffList: betBluffList.map(c => [c[0], c[1]]),
+      betRule,
       // V1.17 解耦诊断字段
       foldP: Math.round(foldP * 1000) / 1000,
       contTopFrac: Math.round((rc.contTopFrac || 0) * 1000) / 1000,

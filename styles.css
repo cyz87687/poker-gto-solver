@@ -124,6 +124,9 @@ tr:last-child td{border-bottom:0}
 .river-lesson .lesson-verdict{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:10px 12px;border-top:1px solid var(--line);background:var(--surface-2);font-size:12px;line-height:1.6}
 .river-lesson .lesson-verdict .v-word{font-size:17px;font-weight:700;letter-spacing:.5px}
 .river-lesson .lesson-verdict .v-why{color:var(--text-2)}
+/* V1.32：赢面与回本线接近时的「临界」提示 */
+.river-lesson .lesson-edge{padding:0 12px 10px;font-size:11px;line-height:1.6;color:var(--text-3);background:var(--surface-2);border-bottom:1px solid var(--line)}
+.river-lesson .lesson-edge b{color:var(--warn)}
 .river-lesson .lesson-verdict.go .v-word{color:var(--up,#b3261e)}
 .river-lesson .lesson-verdict.fold .v-word{color:var(--down,#3a6b22)}
 .river-lesson.lesson-empty{opacity:.9}
@@ -387,6 +390,16 @@ canvas{max-width:100%;display:block}
 
 /* ---- 范围热力图响应式（V1.8） ---- */
 .heat-2col{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+/* V1.32：对手范围清单（由翻前行动反推的逐类别范围） */
+.rl-box{border:1px solid var(--line);background:var(--surface-2);border-radius:9px;padding:9px 11px;margin-bottom:11px}
+.rl-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px}
+.rl-hd .pill{margin-left:auto}
+.rl-note{font-size:10.5px;line-height:1.6;color:var(--text-2);margin-top:5px}
+.rl-top{color:var(--warn)}
+.rl-top b{color:var(--warn);letter-spacing:.3px}
+.rl-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px}
+.rl-chip{display:inline-flex;align-items:center;gap:3px;font-size:11px;line-height:1;padding:4px 6px;border-radius:5px;background:var(--surface);border:1px solid var(--line);color:var(--text)}
+.rl-chip em{font-style:normal;font-size:9.5px;color:var(--text-3);font-variant-numeric:tabular-nums}
 @media(max-width:760px){
   .heat-2col{grid-template-columns:1fr}
 }

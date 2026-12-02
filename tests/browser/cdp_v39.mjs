@@ -33,8 +33,8 @@ async function main() {
 
   /* ============ A. 源码静态核查：教学文案结构 ============ */
   const [appSrc, cssSrc] = await Promise.all([
-    fetch(`${base}/js/app.js?v=1.31.0`).then(r => r.text()),
-    fetch(`${base}/styles.css?v=1.31.0`).then(r => r.text())
+    fetch(`${base}/js/app.js?v=1.32.0`).then(r => r.text()),
+    fetch(`${base}/styles.css?v=1.32.0`).then(r => r.text())
   ]);
   ok('教学卡含结论条容器', appSrc.includes('lesson-verdict') && appSrc.includes('v-word'));
   ok('教学卡四段白话小标题齐全', ['先算这笔账', '为什么不能见注就弃', '手里都是什么牌', '换个对手怎么调']
@@ -51,7 +51,7 @@ async function main() {
   // 并发跑全量时 python http.server 与多个 Chrome 抢 CPU，首屏可能被拖后数十秒；
   // 先等本地服务真能返回页面，再导航，并对「DOM 就绪但 #app 为空」做重载重试。
   for (let i = 0; i < 120; i++) { try { const r = await fetch(`${base}/index.html`); if (r.ok) break; } catch {} await sleep(300); }
-  const navUrl = `${base}/index.html?v=1.31.0#/new`;
+  const navUrl = `${base}/index.html?v=1.32.0#/new`;
   await send('Page.navigate', { url: navUrl });
   let booted = false;
   for (let attempt = 0; attempt < 3 && !booted; attempt++) {
@@ -62,11 +62,11 @@ async function main() {
     if (!booted) { await send('Page.navigate', { url: navUrl }); await sleep(900); }
   }
   const boot = await ev(`(() => ({ hasApp: !!document.querySelector('#app')?.innerHTML.length, ver: (document.querySelector('script[src*="app.js"]')?.src || '').match(/v=[\\d.]+/)?.[0] || '' }))()`);
-  ok('页面正常加载且引用 V1.31.0', boot && boot.hasApp === true && boot.ver === 'v=1.31.0', JSON.stringify(boot));
+  ok('页面正常加载且引用 V1.32.0', boot && boot.hasApp === true && boot.ver === 'v=1.32.0', JSON.stringify(boot));
 
   /* B1. 位置范围预设：10 档、宽度单调、标签诚实 */
   const presetInfo = await ev(`(async () => {
-    const cards = await import('${base}/js/cards.js?v=1.31.0');
+    const cards = await import('${base}/js/cards.js?v=1.32.0');
     const pct = id => cards.matrixToCombos(cards.presetMatrix(id), [], 0.02, 1326).length / 1326 * 100;
     return {
       ids: cards.RANGE_PRESETS.map(p => p.id),
@@ -134,7 +134,11 @@ async function main() {
       };
     })()`);
     ok('结论条渲染出推荐动作（跟注/弃牌/加注…）', card && /跟注|弃牌|加注|全下|下注|过牌/.test(card.word), card && card.word);
-    ok('结论条给出「赢面 vs 回本线」依据', card && card.why.includes('回本线') || (card && card.why.includes('不亏')), card && card.why.slice(0, 90));
+    /* V1.32：对手范围修正后本手结论由「跟注」翻转为「弃牌」（赢面 27.6% < 门槛 28.6%），
+     * 故依据文案两种口径都可能出现（不亏 / 亏），这里只锁定「给出赢面与回本线的对比」。 */
+    ok('结论条给出「赢面 vs 回本线」依据',
+      card && (card.why.includes('回本') || card.why.includes('不亏') || card.why.includes('是亏的')),
+      card && card.why.slice(0, 90));
     ok('四段小标题按新结构排列', card && card.secs.length >= 4
       && card.secs[0].includes('先算这笔账') && card.secs[1].includes('为什么不能见注就弃')
       && card.secs[2].includes('手里都是什么牌') && card.secs[3].includes('换个对手怎么调'),
