@@ -41,8 +41,8 @@ async function main() {
 
   /* ============ A. 源码静态核查 ============ */
   const [appSrc, chartSrc] = await Promise.all([
-    fetch(`${base}/js/app.js?v=1.34.0`).then(r => r.text()),
-    fetch(`${base}/js/charts.js?v=1.34.0`).then(r => r.text())
+    fetch(`${base}/js/app.js?v=1.35.0`).then(r => r.text()),
+    fetch(`${base}/js/charts.js?v=1.35.0`).then(r => r.text())
   ]);
   ok('行动回放改为可折叠结构（details/summary）', /replay-fold/.test(appSrc) && /<details class="replay-fold">/.test(appSrc));
   ok('热力图支持单牌口径（focusFreq）', /focusFreq/.test(chartSrc) && /focusFreq/.test(appSrc));
@@ -51,7 +51,7 @@ async function main() {
 
   /* ============ B. 端到端 ============ */
   for (let i = 0; i < 120; i++) { try { const r = await fetch(`${base}/index.html`); if (r.ok) break; } catch {} await sleep(300); }
-  const navUrl = `${base}/index.html?v=1.34.0#/new`;
+  const navUrl = `${base}/index.html?v=1.35.0#/new`;
   await send('Page.navigate', { url: navUrl });
   let booted = false;
   for (let attempt = 0; attempt < 3 && !booted; attempt++) {

@@ -27,19 +27,19 @@ async function main() {
   /* ============ 源码静态核查：缓存读取路径已移除 ============ */
   const base = `http://127.0.0.1:${PORT}`;
   const [appSrc, dbSrc, coreSrc] = await Promise.all([
-    fetch(`${base}/js/app.js?v=1.34.0`).then(r => r.text()),
-    fetch(`${base}/js/db.js?v=1.34.0`).then(r => r.text()),
-    fetch(`${base}/js/solver-core.js?v=1.34.0`).then(r => r.text())
+    fetch(`${base}/js/app.js?v=1.35.0`).then(r => r.text()),
+    fetch(`${base}/js/db.js?v=1.35.0`).then(r => r.text()),
+    fetch(`${base}/js/solver-core.js?v=1.35.0`).then(r => r.text())
   ]);
   ok('app.js 不再引用 findCachedJob', !appSrc.includes('findCachedJob'));
   ok('app.js 不再有「命中求解缓存」跳转', !appSrc.includes('命中求解缓存'));
   ok('app.js 明确标注每次完整重算', appSrc.includes('不再读取/复用历史求解缓存'));
   ok('db.js 不再导出缓存读取函数', !dbSrc.includes('findCachedJob'));
   ok('solver-core.js 含统一停止上限与触发原因', coreSrc.includes('STOP_LIMITS') && coreSrc.includes('stopReason'));
-  ok('全站版本戳已升级至 1.34.0', appSrc.includes('v=1.34.0') && dbSrc.includes('v=1.34.0') && coreSrc.includes('1.34.0'));
+  ok('全站版本戳已升级至 1.35.0', appSrc.includes('v=1.35.0') && dbSrc.includes('v=1.35.0') && coreSrc.includes('1.35.0'));
 
   /* ============ 页面端到端 ============ */
-  await send('Page.navigate', { url: `${base}/index.html?v=1.34.0#/new` });
+  await send('Page.navigate', { url: `${base}/index.html?v=1.35.0#/new` });
   for (let i = 0; i < 100; i++) { if (await ev("document.readyState==='complete' && !!document.querySelector('#app')?.innerHTML.length")) break; await sleep(200); }
   await sleep(1000);
   ok('页面正常加载', await ev("!!document.querySelector('#app')?.innerHTML.length"));
@@ -49,13 +49,13 @@ async function main() {
   /* 启动种子落地后，取一个已完成 job 打开结果页 */
   let jobId = null;
   for (let i = 0; i < 60; i++) {
-    jobId = await ev(`(async () => { const m = await import('${base}/js/db.js?v=1.34.0'); const js = m.state().jobs || []; return js.length ? js[js.length - 1].id : null; })()`);
+    jobId = await ev(`(async () => { const m = await import('${base}/js/db.js?v=1.35.0'); const js = m.state().jobs || []; return js.length ? js[js.length - 1].id : null; })()`);
     if (jobId) break;
     await sleep(200);
   }
   ok('本地已有可打开的历史求解任务', !!jobId, String(jobId));
   if (jobId) {
-    await send('Page.navigate', { url: `${base}/index.html?v=1.34.0#/result/${jobId}` });
+    await send('Page.navigate', { url: `${base}/index.html?v=1.35.0#/result/${jobId}` });
     for (let i = 0; i < 80; i++) { if (await ev("document.querySelector('.conv-status')")) break; await sleep(200); }
     await sleep(500);
     const res = await ev(`(() => { const txt=document.querySelector('#app').innerText; return {

@@ -1,22 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.34.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.35.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.34.0';
+} from './hand.js?v=1.35.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.34.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.34.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.34.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.34.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.34.0';
-import { rangesForDecision } from './range-by-action.js?v=1.34.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.34.0';
+} from './db.js?v=1.35.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.35.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.35.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.35.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.35.0';
+import { rangesForDecision } from './range-by-action.js?v=1.35.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.35.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -102,7 +102,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.34.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.35.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -438,6 +438,26 @@ function actStreet(h) {
   return ui.act.street || (acts.length ? String(acts[acts.length - 1].street).toUpperCase() : 'PREFLOP');
 }
 /**
+ * V1.35 公共牌前置门槛：翻后每一街必须先选齐该街公共牌（翻牌 3 / 转牌 4 / 河牌 5），
+ * 才允许在该街做决策、录入动作或生成实时预览。翻前恒为通过。
+ * 纯读取 wizard.hand，不写回任何已存数据。
+ */
+function boardGate(h, street) {
+  const need = stageBoardCount(street);
+  if (!need) return { need: 0, have: 0, missing: 0, ok: true, street };
+  const arr = h && Array.isArray(h.board) ? h.board : [];
+  const have = arr.slice(0, need).filter(c => c != null).length;
+  return { need, have, missing: need - have, ok: have >= need, street };
+}
+/** 门槛未满足时替代行动卡片的提示：直接给出「去选牌」入口 */
+function boardGateHtml(gate) {
+  return `<div class="board-gate" id="boardGate">
+    <div class="bg-hd"><span class="bg-ic">＋</span><b>先选齐公共牌，再做这街的决策</b></div>
+    <div class="bg-sub">${esc(STREET_NAME[gate.street] || gate.street)}需要 <b>${gate.need}</b> 张公共牌，当前已选 <b>${gate.have}</b> 张，还差 <b>${gate.missing}</b> 张。未选齐前本街行动与实时策略均锁定。</div>
+    <button class="btn primary sm" data-act="pickBoardNext">选择第 ${gate.have + 1} 张公共牌 →</button>
+  </div>`;
+}
+/**
  * 下一位行动者：由纯逻辑 actionFlow 推导（仅 Hero 与对手两家，其它位置默认弃牌）。
  * 本街已结束时返回 null（座位不再亮起）；允许用「换人」手动覆盖。
  */
@@ -611,6 +631,8 @@ function liveReqKey(h, street) {
   if (!h) return '';
   const bn = (h.board || []).filter(c => c != null).length;
   if (bn === 1 || bn === 2) return 'incomplete'; // 翻牌未选齐，无法求解
+  // V1.35：转牌 4 张 / 河牌 5 张未选齐时同样不得拿短牌面求解（旧版会用翻牌牌面算转牌节点）
+  if (!boardGate(h, street).ok) return 'incomplete';
   const t = liveTarget(h, street);
   if (t.mode === 'waiting') return 'waiting';
   if (t.mode === 'closed') return 'closed';
@@ -816,8 +838,9 @@ function liveBodyHtml(h, street) {
   const t = liveTarget(h, street);
   const { live } = liveFor(h, street);
   if (key === 'incomplete') {
-    const have = (h.board || []).filter(c => c != null).length;
-    return `<div class="live-msg">正在选公共牌：还需 ${3 - have} 张即可实时预览翻牌局面</div>`;
+    const g = boardGate(h, street);
+    return `<div class="live-msg">正在选公共牌：${STREET_NAME[street] || street}还需 <b>${g.missing}</b> 张（已选 ${g.have}/${g.need}），选齐后自动预览当前局面</div>
+      <div class="tiny muted" style="padding:0 2px 8px">公共牌未选齐时不会用短牌面求解，也不会显示任何动作频率。</div>`;
   }
   if (key === 'waiting') {
     const toCall = Math.max(0, Number(live.toCall) || 0);
@@ -955,26 +978,40 @@ function decisionPanelHtml(h, street, live, toCall, flow) {
   const key = liveReqKey(h, street);
   const t = liveTarget(h, street);
   const badge = liveBadgeHtml(key);
+  const gate = boardGate(h, street);
   const closed = flow.closed && !ui.act.force;
   const actor = closed ? null : (nextActorFor(h, street) || flow.first);
   const actorName = actor ? (actorKey(h, actor) === 'HERO' ? 'Hero' : actorKey(h, actor) === 'VILLAIN' ? '对手' : String(actor)) : '—';
-  const nodeLine = `${STREET_NAME[street] || street} · 底池 ${fmt(live.pot, 1)} BB · ${toCall > 0 ? `面对下注 ${fmt(toCall, 1)} BB` : '无人下注'}${actor ? ` · 轮到 ${esc(actorName)}` : ''}`;
+  const nodeLine = `${STREET_NAME[street] || street} · 底池 ${fmt(live.pot, 1)} BB · ${toCall > 0 ? `面对下注 ${fmt(toCall, 1)} BB` : '无人下注'}${actor ? ` · 轮到 ${esc(actorName)}` : ''}${gate.ok ? '' : ` · <b class="gate-inline">公共牌 ${gate.have}/${gate.need}</b>`}`;
   const modeTag = t.mode === 'review'
     ? `<span class="live-tag review">复盘 #${t.di + 1} · 当时局面</span>`
     : t.mode === 'waiting'
       ? `<span class="live-tag">等对手行动</span>`
       : t.mode === 'live' ? `<span class="live-tag">实时决策</span>` : '';
-  const cards = closed
-    ? streetDoneHtml(h, street, flow)
-    : actionCardsHtml(h, live, toCall, street, flow, statCtxOf(h, street, t));
+  // V1.35：公共牌未选齐时，行动区整块替换为门槛提示，杜绝「无牌面也能点决策」
+  const cards = !gate.ok ? boardGateHtml(gate)
+    : closed ? streetDoneHtml(h, street, flow)
+      : actionCardsHtml(h, live, toCall, street, flow, statCtxOf(h, street, t));
   return `<div class="card live-card decision-panel">
     <div class="card-title"><h2>决策面板</h2>
     <span class="live-badge ${badge.cls}" id="liveBadge">${badge.text}</span></div>
     <div class="dp-node">${nodeLine} ${modeTag}</div>
     <div class="live-body" id="liveBodyWrap">${liveBodyHtml(h, street)}</div>
-    ${t.mode === 'review' && !closed ? '<div class="dp-sub">录入当前行动（不影响上方复盘）</div>' : ''}
+    ${t.mode === 'review' && !closed && gate.ok ? '<div class="dp-sub">录入当前行动（不影响上方复盘）</div>' : ''}
     <div class="dp-cards" id="dpCards">${cards}</div>
     <div class="tiny muted" style="margin-top:6px">随每次选择即时重算（实时预览固定为教学档：目标 &lt;50 mbb/hand、预算 1.5 万次，仅供趋势反馈；正式结果以「开始解算」按所选收敛目标为准）。数据只读取当前录入内容，不写入也不覆盖已有数据。</div>
+  </div>`;
+}
+/**
+ * V1.35 牌桌 + 决策面板一体化：同一张卡内左右并置（窄屏上下堆叠），
+ * 让「看牌桌」与「点决策」发生在同一视野，避免来回滚动。
+ */
+function playSurfaceHtml(h, street, live, toCall, flow) {
+  const closed = flow.closed && !ui.act.force;
+  const actor = closed ? null : (nextActorFor(h, street) || flow.first);
+  return `<div class="play-surface" id="playSurface">
+    <div class="play-table">${tableHtml(h, street, actor, live)}</div>
+    <div class="play-side">${decisionPanelHtml(h, street, live, toCall, flow)}</div>
   </div>`;
 }
 /** 调度实时预览：debounce + 序号防竞态；只在新建向导第 2 步触发 */
@@ -1024,7 +1061,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.34.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.35.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -1245,11 +1282,12 @@ function wizardStep2(h, di, v, rd) {
   const actorOptions = [...new Set([heroPos, villainPos, ...usedAliases])];
   const otherPos = positionsFor(h.tableSize).filter(p => p !== heroPos && p !== villainPos);
   const stageNav = STREETS.map((st, i) => {
-    const need = stageBoardCount(st);
-    const done = i > 0 && boardNow >= need;
-    return `<button class="stage ${st === street ? 'on' : ''}" data-act="setStreet" data-v="${st}">
+    const g = boardGate(h, st);
+    const locked = !g.ok;
+    return `<button class="stage ${st === street ? 'on' : ''} ${locked ? 'board-locked' : ''}" data-act="setStreet" data-v="${st}"
+      title="${locked ? `先选齐 ${g.need} 张公共牌（当前 ${g.have} 张）才能在本街决策` : '切换到该街'}">
       <b>${['①', '②', '③', '④'][i]} ${STREET_NAME[st]}</b>
-      <span>${need === 0 ? '无需公共牌' : `需 ${need} 张公共牌`}${done ? ' ✓' : ''}</span></button>`;
+      <span>${g.need === 0 ? '无需公共牌' : `公共牌 ${g.have}/${g.need}`}${locked ? ' · 先选牌' : ' ✓'}</span></button>`;
   }).join('');
   const nextSt = si < 3 ? STREETS[si + 1] : null;
 
@@ -1277,8 +1315,7 @@ function wizardStep2(h, di, v, rd) {
       <label class="field turn-pick"><span>换人</span><select data-act="setActor">${actorOptions.map(x => `<option value="${x}" ${x === actor ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       ${ui.act.actor ? '<button class="btn sm" data-act="resetActor">自动顺位</button>' : ''}
     </div>
-    ${tableHtml(h, street, actor, live)}
-    ${decisionPanelHtml(h, street, live, toCall, flow)}
+    ${playSurfaceHtml(h, street, live, toCall, flow)}
     ${closed ? '' : `<details class="adv-amt"><summary>自定义金额（可选）</summary>
       <div class="row" style="margin-top:6px"><input type="number" id="naAmount" step="0.1" min="0" placeholder="输入 BB 数，然后点上方「自定义」">
       <span class="tiny muted">用于「下注 / 加注」的「自定义」按钮；留空则采用卡片上的建议值。</span></div>
@@ -1300,7 +1337,9 @@ function wizardStep2(h, di, v, rd) {
       ${wizard.bulkInfo ? `<div class="${wizard.bulkInfo.ok ? 'notice info' : 'notice danger'}" style="margin-top:8px">${esc(wizard.bulkInfo.msg)}</div>` : ''}</div>` : ''}
   </div>
   <div class="card"><h2>决策点</h2><div class="small muted">复盘的是「Hero 在该节点应该怎么打」。默认取当前阶段最后一个 Hero 动作；该街尚未行动时直接解算当前局面。</div>
-    <div class="row" style="margin-top:8px">${idxs.length ? idxs.map(i => `<button class="chip ${i === di ? 'on' : ''}" data-act="setDecision" data-v="${i}">#${i + 1} ${esc(formatAction(h.actions[i]))}</button>`).join('') : '<span class="small muted">该阶段尚未录入 Hero 动作 · 可直接解算「还没行动的这一步」</span>'}</div>
+    ${boardGate(h, street).ok
+      ? `<div class="row" style="margin-top:8px">${idxs.length ? idxs.map(i => `<button class="chip ${i === di ? 'on' : ''}" data-act="setDecision" data-v="${i}">#${i + 1} ${esc(formatAction(h.actions[i]))}</button>`).join('') : '<span class="small muted">该阶段尚未录入 Hero 动作 · 可直接解算「还没行动的这一步」</span>'}</div>`
+      : `<div class="notice" style="margin-top:8px">本街公共牌未选齐（${boardGate(h, street).have}/${boardGate(h, street).need}），决策点选择已锁定。请先在牌桌中央点牌位选牌。</div>`}
   </div>
   <div class="card"><h2>状态校验</h2>
     ${v.errors.length ? `<div class="notice danger">${v.errors.map(e => esc(e.path + '：' + e.msg)).join('<br>')}</div>` : '<div class="notice info">行动流校验通过</div>'}
@@ -2098,9 +2137,19 @@ async function handleAct(act, ds, ev) {
     }
     case 'clearCards': { const h = wizard.hand; if (ds.kind === 'hero') h.heroCards = []; else if (ds.kind === 'villain') h.villainCards = []; else h.board = []; refresh(); break; }
     case 'setStreet':
-    case 'nextStreet':
+    case 'nextStreet': {
       wizard.stage = v; ui.act.street = null; ui.act.actor = null; ui.act.force = false; wizard.decisionIndex = null;
-      saveWizard(); render(); break;
+      const g = boardGate(wizard.hand, wizard.stage);
+      saveWizard(); render();
+      if (!g.ok) toast(`${STREET_NAME[wizard.stage]}需先选齐 ${g.need} 张公共牌（当前 ${g.have} 张），决策已锁定`);
+      break;
+    }
+    case 'pickBoardNext': {
+      const g = boardGate(wizard.hand, actStreet(wizard.hand));
+      if (g.ok) break;
+      openCardPicker('board', g.have);
+      break;
+    }
     case 'solveStreet':
       wizard.stage = v; ui.act.street = null; ui.act.actor = null; ui.act.force = false;
       saveWizard(); render(); beginSolve(); break;
@@ -2109,15 +2158,17 @@ async function handleAct(act, ds, ev) {
       if (si >= 3) { toast('已到河牌，可直接解算'); break; }
       wizard.stage = STREETS[si + 1];
       ui.act.street = null; ui.act.actor = null; ui.act.force = false; wizard.decisionIndex = null;
-      const need = stageBoardCount(wizard.stage);
-      const have = (wizard.hand.board || []).filter(c => c != null).length;
+      const g = boardGate(wizard.hand, wizard.stage);
       saveWizard(); render();
-      toast(have >= need ? `进入${STREET_NAME[wizard.stage]}` : `进入${STREET_NAME[wizard.stage]}：请选择 ${need} 张公共牌（已保留 ${have} 张）`);
+      toast(g.ok ? `进入${STREET_NAME[wizard.stage]}`
+        : `进入${STREET_NAME[wizard.stage]}：请先选齐 ${g.need} 张公共牌（已保留 ${g.have} 张），选齐前无法在该街决策`);
       break;
     }
     case 'toggleParams': wizard.paramsOpen = !wizard.paramsOpen; render(); break;
     case 'setActorSeat': {
       const h = wizard.hand, street = actStreet(h), flow = actionFlow(h, street);
+      const g = boardGate(h, street);
+      if (!g.ok) { toast(`${STREET_NAME[street]}还需 ${g.missing} 张公共牌，选齐后才能指定行动者`); break; }
       ui.act.actor = v;
       if (flow.closed) ui.act.force = true;
       render(); toast(`已指定 ${v} 行动${flow.closed ? '（手动补录模式）' : ''}`); break;
@@ -2128,6 +2179,9 @@ async function handleAct(act, ds, ev) {
     case 'quickAction': {
       const h = wizard.hand, street = actStreet(h), si = STREETS.indexOf(street);
       const flow = actionFlow(h, street);
+      // V1.35：翻后决策的硬门槛——公共牌未选齐，任何入口都不得写入行动
+      const g = boardGate(h, street);
+      if (!g.ok) { toast(`${STREET_NAME[street]}请先选齐 ${g.need} 张公共牌（当前 ${g.have} 张）：决策已锁定`); break; }
       if (flow.closed && !ui.act.force) { toast('本街行动已结束：请进入下一街，或点「仍要在本街补录」'); break; }
       const actor = nextActorFor(h, street) || flow.first;
       const { live } = liveFor(h, street);
@@ -2265,10 +2319,16 @@ async function handleAct(act, ds, ev) {
     case 'setDecision': {
       const el = ev && ev.target && ev.target.closest ? ev.target.closest('[data-act]') : null;
       if (el && ev.target !== el && ev.target.closest('button,input')) break;
+      const actStreetOfIndex = String((wizard.hand.actions[Number(v)] || {}).street || actStreet(wizard.hand)).toUpperCase();
+      const gd = boardGate(wizard.hand, actStreetOfIndex);
+      if (!gd.ok) { toast(`${STREET_NAME[actStreetOfIndex]}公共牌未选齐，该街决策点不可用`); break; }
       closeModal();
       wizard.decisionIndex = Number(v); refresh(); toast(`决策点已切换为 #${Number(v) + 1}`); break;
     }
     case 'setPendingDecision': {
+      const st = String((wizard.hand.actions[Number(v)] || {}).street || actStreet(wizard.hand)).toUpperCase();
+      const gp = boardGate(wizard.hand, st);
+      if (!gp.ok) { toast(`${STREET_NAME[st]}公共牌未选齐，该街决策点不可用`); break; }
       wizard.decisionIndex = Number(v); refresh(); toast('决策点已设为：Hero 面对对手下注的应对'); break;
     }
     case 'toggleSize': {
@@ -2505,9 +2565,9 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.34.0 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.35.0 · 翻前 / 翻后';
   render();
-  // V1.34.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
+  // V1.35.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。
   // 关键：seed 模块 276KB 动态 import 不能阻塞首屏 render —— 否则「新建复盘」向导的初始化
   // 会被推迟到 import 完成，测试/用户在此窗口内的操作会丢失。故放在 render 之后异步执行；
