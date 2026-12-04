@@ -1,22 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.35.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.36.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.35.0';
+} from './hand.js?v=1.36.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.35.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.35.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.35.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.35.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.35.0';
-import { rangesForDecision } from './range-by-action.js?v=1.35.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.35.0';
+} from './db.js?v=1.36.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.36.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.36.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.36.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.36.0';
+import { rangesForDecision } from './range-by-action.js?v=1.36.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.36.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -102,7 +102,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.35.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.36.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -381,10 +381,12 @@ function renderWizard(w) {
   ${body}
   <div class="wiz-foot">
     ${w.step > 1 ? '<button class="btn" data-act="wizStep" data-v="1">上一步</button>' : '<span></span>'}
-    <div class="foot-state">${stateTip}<span class="tiny muted sep">·</span><span class="tiny muted">草稿自动保存</span></div>
+    <div class="foot-state">${stateTip}<span class="tiny muted sep">·</span><span class="tiny muted">草稿自动保存</span>
+      ${w.step > 1 ? '<span class="tiny muted sep">·</span><span class="tiny muted">「开始解算」按所选收敛目标正式重算并归档；上方实时预览仅作趋势反馈</span>' : ''}</div>
     <div class="row">
-      ${w.step < 2 ? '<button class="btn" data-act="wizStep" data-v="2">下一步：行动流 →</button>' : ''}
-      <button class="btn primary" data-act="beginSolve">开始解算 →</button>
+      ${w.step < 2
+        ? '<button class="btn primary" data-act="wizStep" data-v="2">下一步：行动流 →</button><button class="btn ghost sm" data-act="beginSolve" title="跳过录入细节，用当前配置直接求解">直接解算</button>'
+        : '<button class="btn primary" data-act="beginSolve">开始解算 →</button>'}
     </div>
   </div>`;
 }
@@ -596,12 +598,16 @@ function boardRowForTable(h, n) {
   const slots = Array.from({ length: n }, (_, i) => {
     const c = arr[i];
     const pending = c == null && i > len;
+    // V1.36：把「先选牌」的提示直接落到牌桌空位上，而不是只在侧栏文字里说
+    const nextPick = c == null && i === len;
     const label = c != null ? cardLabel(c) : '+';
-    return `<button class="card-slot felt-slot ${c != null && isRed(c) ? 'red' : ''} ${pending ? 'pending' : ''} ${c != null ? 'filled' : ''}"
-      data-act="pickCard" data-kind="board" data-idx="${i}" title="${pending ? '请先选前面的牌' : c != null ? '点击更换这张公共牌' : '点击选择公共牌'}">${esc(label)}</button>`;
+    const title = nextPick ? `点这里选择第 ${i + 1} 张公共牌` : pending ? '请先选前面的牌' : c != null ? '点击更换这张公共牌' : '点击选择公共牌';
+    return `<button class="card-slot felt-slot ${c != null && isRed(c) ? 'red' : ''} ${pending ? 'pending' : ''} ${nextPick ? 'need-pick' : ''} ${c != null ? 'filled' : ''}"
+      data-act="pickCard" data-kind="board" data-idx="${i}" title="${title}" aria-label="${title}">${esc(label)}</button>`;
   }).join('');
   const badge = filled >= n ? '<span class="board-done">✓ 已选齐</span>' : `<span class="board-need">${n - filled} 张待选</span>`;
-  return `<div class="felt-board-row">${slots}<span class="board-badge">${badge}</span></div>`;
+  const hint = filled >= n ? '' : `<div class="felt-board-hint">还差 <b>${n - filled}</b> 张 · 点上方高亮牌位选牌</div>`;
+  return `<div class="felt-board-row">${slots}<span class="board-badge">${badge}</span></div>${hint}`;
 }
 
 /* ---------- 实时求解动态展示（录入阶段随选择即时刷新，纯内存态） ---------- */
@@ -725,7 +731,9 @@ function liveWhyHtml(r, req, actsIn = null) {
   if (allinSize > pot * 2 && (Number(req.stack) || 0) >= 150) {
     lines.push(`风险提示：全下 ${fmt(allinSize, 1)} BB 超过底池 2 倍且属深码，需对手大量弃牌才成立；模型为近似结果，实盘慎用。`);
   }
-  return `<div class="live-why"><div class="why-hd">为什么推荐</div>${lines.map(l => `<div class="why-line">${l}</div>`).join('')}</div>`;
+  /* V1.36：完整依据默认折叠——一体化牌桌里这段文本曾撑出 190px 内部滚动条，
+   * 首屏看起来像「面板坏了」。摘要保留一句话，需要深究时再展开。 */
+  return `<details class="live-why"><summary class="why-hd">为什么推荐 <span class="tiny muted">· 展开看 ${lines.length} 条完整依据</span></summary><div class="why-body">${lines.map(l => `<div class="why-line">${l}</div>`).join('')}</div></details>`;
 }
 
 /* V1.18 河牌决策教学：基于求解结果里的 lesson（价值/诈唬组合拆解 + 抓诈赔率），
@@ -743,6 +751,42 @@ function liveWhyHtml(r, req, actsIn = null) {
  * 同时修掉一处口径矛盾：旧版写「对手下注 29.5，你要跟 29.5」，两句话说的是同一笔钱，
  * 读起来像两份；实际 req.pot 已含对手这手下注（hand.js deriveState 逐笔累加），
  * 所以正确说法是「桌上 X（含他刚下的 Y），你再补 Y」。 */
+/**
+ * V1.36 结果页首屏结论卡：把原本埋在教学卡中部的「弃 / 跟 + 赢面对回本线」提到 tabs 之后。
+ * 与 riverLessonHtml 内的完整结论同源（都取 focus.strategy 手牌级频率），
+ * 教学卡内保留原结论条（既有回归依赖），这里只做精简摘要 + 一键展开。
+ */
+function verdictBriefHtml(r) {
+  const L = r && r.lesson;
+  if (!L) return '';
+  const TYPE_CN = { FOLD: '弃牌', CHECK: '过牌', CALL: '跟注', BET: '下注', RAISE: '加注', ALLIN: '全下' };
+  const fstrat = (r.focus && Array.isArray(r.focus.strategy)) ? r.focus.strategy : [];
+  const acts = (Array.isArray(r.actions) ? r.actions : []).filter(a => a && (a.freq || 0) > 0);
+  const pick = (fstrat.length ? fstrat : acts).filter(a => a && (a.freq || 0) > 0);
+  const top = pick.slice().sort((a, b) => (b.freq || 0) - (a.freq || 0))[0] || null;
+  const word = top ? (TYPE_CN[String(top.type).toUpperCase()] || top.label || top.type) : (L.bluffCatchOk ? '跟注' : '弃牌');
+  const freq = top ? Math.round((top.freq || 0) * 100) : null;
+  const isFold = String(top ? top.type : '').toUpperCase() === 'FOLD' || (!top && !L.bluffCatchOk);
+  const eq = L.heroEquity != null ? (L.heroEquity * 100).toFixed(1) : '—';
+  const need = (L.needPct * 100).toFixed(1);
+  const gap = Math.abs((L.heroEquity != null ? L.heroEquity : 0) - (L.needPct || 0)) * 100;
+  const verdict = L.bluffCatchOk
+    ? `赢面 <b>${eq}%</b>，回本线 ${need}% —— 赢面够，跟注长期划算`
+    : `赢面 <b>${eq}%</b>，回本线 ${need}% —— 赢面不够，跟注长期亏`;
+  const edge = gap < 2.5
+    ? `<div class="vc-edge">注意：只差 ${gap.toFixed(1)} 个百分点，属临界情形 —— 模型有百分之几误差，这一手不宜当成定论。</div>`
+    : '';
+  const node = esc(String(r.decisionNode || '').split('|').slice(0, 2).join(' · ') || '当前决策点');
+  return `<div class="card verdict-card"><div class="vc-hd"><span class="tiny muted">本手结论 · ${node}</span>
+      <button class="btn sm" data-act="openLesson">展开完整拆解 ↓</button></div>
+    <div class="lesson-verdict ${isFold ? 'fold' : 'go'}">
+      <span class="v-word">${esc(word)}</span>
+      <span class="v-why">${verdict}${freq != null ? ` · 这手牌推荐频率 <b>${freq}%</b>` : ''}</span>
+    </div>
+    ${edge}
+    <div class="tiny muted" style="margin-top:6px">频率按你这手牌的条件策略；下方动作频率表与热力图焦点格同口径。拆解含底池赔率、对手范围与换对手怎么调。</div>
+  </div>`;
+}
 function riverLessonHtml(r) {
   const L = r && r.lesson;
   if (!L) {
@@ -1061,7 +1105,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.35.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.36.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -1294,13 +1338,8 @@ function wizardStep2(h, di, v, rd) {
   return `<div class="card"><div class="card-title"><h2>③ 选择行动</h2><span class="tiny muted">已录入 ${acts.length} 条 · 点卡片即录入</span></div>
     ${readinessStrip(rd)}
     ${exploitBarHtml(h)}
+    <div class="group-label"><b>发牌进度</b><span class="tiny muted">先选齐该街公共牌，才能在此决策；点阶段或牌位均可选牌</span></div>
     <div class="stage-nav">${stageNav}</div>
-    <div class="stage-actions">
-      ${nextSt ? `<button class="btn primary" data-act="advanceStage">下一步：${STREET_NAME[nextSt]} →</button>` : '<span class="tiny muted">已到河牌，可直接解算</span>'}
-      ${si > 0 && boardNow < boardNeed ? `<button class="btn sm" data-act="solveStreet" data-v="${STREETS[si - 1]}" title="切换回上一街并解算该街的 Hero 决策">先解算${STREET_NAME[STREETS[si - 1]]}</button>` : ''}
-      <button class="btn sm" data-act="toggleParams">${wizard.paramsOpen ? '收起求解参数' : '求解参数（范围 / 尺度 / 剥削画像）'}</button>
-      <span class="tiny muted">当前阶段：${STREET_NAME[street]}</span>
-    </div>
     <div class="turn-bar ${closed ? 'is-closed' : ''}">
       <div class="turn-who">
         ${closed
@@ -1316,6 +1355,13 @@ function wizardStep2(h, di, v, rd) {
       ${ui.act.actor ? '<button class="btn sm" data-act="resetActor">自动顺位</button>' : ''}
     </div>
     ${playSurfaceHtml(h, street, live, toCall, flow)}
+    <div class="group-label"><b>推进与求解设置</b><span class="tiny muted">选牌完成后推进到下一街；参数改动会即时反映在上方预览</span></div>
+    <div class="stage-actions">
+      ${nextSt ? `<button class="btn primary" data-act="advanceStage">下一步：${STREET_NAME[nextSt]} →</button>` : '<span class="tiny muted">已到河牌，可直接解算</span>'}
+      ${si > 0 && boardNow < boardNeed ? `<button class="btn sm" data-act="solveStreet" data-v="${STREETS[si - 1]}" title="切换回上一街并解算该街的 Hero 决策">先解算${STREET_NAME[STREETS[si - 1]]}</button>` : ''}
+      <button class="btn sm" data-act="toggleParams">${wizard.paramsOpen ? '收起求解参数' : '求解参数（范围 / 尺度 / 剥削画像）'}</button>
+      <span class="tiny muted">当前阶段：${STREET_NAME[street]}</span>
+    </div>
     ${closed ? '' : `<details class="adv-amt"><summary>自定义金额（可选）</summary>
       <div class="row" style="margin-top:6px"><input type="number" id="naAmount" step="0.1" min="0" placeholder="输入 BB 数，然后点上方「自定义」">
       <span class="tiny muted">用于「下注 / 加注」的「自定义」按钮；留空则采用卡片上的建议值。</span></div>
@@ -1336,16 +1382,19 @@ function wizardStep2(h, di, v, rd) {
       <div class="row" style="margin-top:8px"><button class="btn sm" data-act="bulkLoadExample">载入示例</button><button class="btn primary sm" data-act="bulkParse">解析并替换行动流</button></div>
       ${wizard.bulkInfo ? `<div class="${wizard.bulkInfo.ok ? 'notice info' : 'notice danger'}" style="margin-top:8px">${esc(wizard.bulkInfo.msg)}</div>` : ''}</div>` : ''}
   </div>
-  <div class="card"><h2>决策点</h2><div class="small muted">复盘的是「Hero 在该节点应该怎么打」。默认取当前阶段最后一个 Hero 动作；该街尚未行动时直接解算当前局面。</div>
-    ${boardGate(h, street).ok
-      ? `<div class="row" style="margin-top:8px">${idxs.length ? idxs.map(i => `<button class="chip ${i === di ? 'on' : ''}" data-act="setDecision" data-v="${i}">#${i + 1} ${esc(formatAction(h.actions[i]))}</button>`).join('') : '<span class="small muted">该阶段尚未录入 Hero 动作 · 可直接解算「还没行动的这一步」</span>'}</div>`
-      : `<div class="notice" style="margin-top:8px">本街公共牌未选齐（${boardGate(h, street).have}/${boardGate(h, street).need}），决策点选择已锁定。请先在牌桌中央点牌位选牌。</div>`}
-  </div>
-  <div class="card"><h2>状态校验</h2>
-    ${v.errors.length ? `<div class="notice danger">${v.errors.map(e => esc(e.path + '：' + e.msg)).join('<br>')}</div>` : '<div class="notice info">行动流校验通过</div>'}
-    ${v.warnings.length ? `<div class="notice" style="margin-top:8px">${v.warnings.map(esc).join('<br>')}</div>` : ''}
-    <div class="small muted" style="margin-top:8px">当前局面：底池 ${fmt(live.pot ?? v.computedPotBB, 1)} BB · 待跟注 ${fmt(toCall, 1)} BB；行动流推算底池 ${fmt(v.computedPotBB, 1)} BB（含盲注）。</div>
-  </div>
+  <details class="card fold-card">
+    <summary class="fold-sum"><b>决策点与状态校验</b><span class="tiny muted">展开可切换复盘节点 / 查看行动流校验 · 默认收起，减少滚动</span></summary>
+    <div class="fold-body">
+      <h3>决策点</h3><div class="small muted">复盘的是「Hero 在该节点应该怎么打」。默认取当前阶段最后一个 Hero 动作；该街尚未行动时直接解算当前局面。</div>
+      ${boardGate(h, street).ok
+        ? `<div class="row" style="margin-top:8px">${idxs.length ? idxs.map(i => `<button class="chip ${i === di ? 'on' : ''}" data-act="setDecision" data-v="${i}">#${i + 1} ${esc(formatAction(h.actions[i]))}</button>`).join('') : '<span class="small muted">该阶段尚未录入 Hero 动作 · 可直接解算「还没行动的这一步」</span>'}</div>`
+        : `<div class="notice" style="margin-top:8px">本街公共牌未选齐（${boardGate(h, street).have}/${boardGate(h, street).need}），决策点选择已锁定。请先在牌桌中央点牌位选牌。</div>`}
+      <div class="hr"></div><h3>状态校验</h3>
+      ${v.errors.length ? `<div class="notice danger">${v.errors.map(e => esc(e.path + '：' + e.msg)).join('<br>')}</div>` : '<div class="notice info">行动流校验通过</div>'}
+      ${v.warnings.length ? `<div class="notice" style="margin-top:8px">${v.warnings.map(esc).join('<br>')}</div>` : ''}
+      <div class="small muted" style="margin-top:8px">当前局面：底池 ${fmt(live.pot ?? v.computedPotBB, 1)} BB · 待跟注 ${fmt(toCall, 1)} BB；行动流推算底池 ${fmt(v.computedPotBB, 1)} BB（含盲注）。</div>
+    </div>
+  </details>
   ${wizard.paramsOpen ? wizardStep3(h) : ''}`;
 }
 
@@ -1641,6 +1690,7 @@ function renderResult(id) {
     <button class="${tab === 'gto' ? 'on' : ''}" data-act="resTab" data-v="gto" data-id="${esc(job.id)}">GTO 均衡</button>
     ${r.gtoActions ? `<button class="${tab === 'exploit' ? 'on' : ''}" data-act="resTab" data-v="exploit" data-id="${esc(job.id)}">剥削路线</button>` : ''}
   </div>
+  ${verdictBriefHtml(shown)}
   <div class="card"><details class="replay-fold"><summary>
     <span class="rt-title">行动回放与决策点</span>
     <span class="rt-cur">当前：${esc(curNodeLabel)}</span>
@@ -1651,10 +1701,10 @@ function renderResult(id) {
     ${pend ? `<div class="action-item click ${pend.index === job.params.decisionIndex ? 'on' : ''}" data-act="resDecision" data-id="${esc(job.id)}" data-v="${pend.index}">
       <span class="st">下一步</span><span class="ac">Hero 待应对 ${fmt(pend.toCall, 1)} BB</span>${pend.index === job.params.decisionIndex ? '<span class="tag">当前</span>' : ''}</div>` : ''}
   </div><div class="tiny muted" style="margin-top:6px">点击 Hero 决策可切换复盘节点（重新求解）</div></details></div>
-  <div class="card heat-card"><h2>范围热力图 · Hero 策略分区 与 Villain 范围</h2>
+  <div class="card heat-card"><details class="res-details" open><summary class="fold-sum"><b>范围热力图 · Hero 策略分区 与 Villain 范围</b><span class="tiny muted">焦点格显示你这手牌的单牌级频率 · 点击可收起</span></summary>
     ${villainRangeListHtml(job, r)}
     <div class="grid heat-2col"><div id="heatHero"></div><div id="heatVillain"></div></div>
-    <div class="tiny muted" style="margin-top:8px">按 13×13 手牌类别聚合：F=弃牌 / C=跟注 / R=加注，纯策略标字母、混合策略标频率；悬停看完整花色与三路频率。<b>点击格子</b>弹出花色组合频率详情；点击上方色块查看该动作的手牌类别分布。分组：对角线=对子，右上=同花，左下=非同花。</div></div>
+    <div class="tiny muted" style="margin-top:8px">按 13×13 手牌类别聚合：F=弃牌 / C=跟注 / R=加注，纯策略标字母、混合策略标频率；悬停看完整花色与三路频率。<b>点击格子</b>弹出花色组合频率详情；点击上方色块查看该动作的手牌类别分布。分组：对角线=对子，右上=同花，左下=非同花。</div></details></div>
   <div class="card"><div class="card-title"><h2>${tab === 'exploit' ? '剥削路线输出' : '均衡输出'}</h2><span class="pill">EV 单位：BB</span></div>
     <div class="tiny muted" style="margin-bottom:6px">频率按你的手牌 ${shown.focus ? esc(shown.focus.cards.join(' ')) : ''} 的条件策略；EV 为全范围动作平均值。</div>
     ${freqOverviewHtml(freqItems(shown.actions), shown.focus ? freqItems(shown.actions, shown.focus) : null, { clickable: !!strategyGrid(r, tab === 'gto' && !!r.gtoActions) })}
@@ -1684,7 +1734,7 @@ function renderResult(id) {
       ${statLine('树规模', (r.treeSize || '—') + ' 节点')}
     </div>
     ${shown.focus ? `<div class="hr"></div><h3>你的手牌 ${esc(shown.focus.cards.join(' '))}（牌力档 ${shown.focus.bucket}）</h3><div class="small muted">该手牌对 Villain 范围权益约 ${(shown.focus.equityVsVillainRange * 100).toFixed(1)}%；节点策略：${shown.focus.strategy.map(s => `${esc(s.label)} ${(s.freq * 100).toFixed(0)}%`).join(' · ')}</div>` : ''}
-    ${riverLessonHtml(shown)}
+    <details class="res-details lesson-fold" id="lessonDetail"><summary class="fold-sum"><b>河牌决策教学 · 抓诈与范围拆解</b><span class="tiny muted">点击展开四段完整拆解（赔率 / MDF / 对手范围 / 画像调整）</span></summary>${riverLessonHtml(shown)}</details>
   </div>
   ${r.mode === 'exploit' ? renderExploitBlock(r, tab) : ''}
   ${r.gtoActions && tab === 'exploit' ? renderCompareTable(r) : ''}
@@ -1743,7 +1793,10 @@ function renderSessions() {
   </div></div>
   <div class="card"><div class="table-wrap"><table><thead><tr><th>日期</th><th>名称</th><th>盲注</th><th>总买入</th><th>结算</th><th>净盈亏</th><th>手牌</th><th>操作</th></tr></thead><tbody>
     ${list.length ? list.map(s => `<tr><td>${esc(s.date)}</td><td>${esc(s.name)}</td><td>${esc(s.stakes?.sb)}/${esc(s.stakes?.bb)}</td><td>${fmt(sessionBuyin(s))}</td><td>${fmt(s.cashout)}</td>
-      <td class="${pnlCls(sessionNet(s))}"><b>${signed(sessionNet(s))}</b></td><td>${state().hands.filter(h => h.sessionId === s.id).length}</td>
+      <td class="${pnlCls(sessionNet(s))}"><b>${signed(sessionNet(s))}</b></td><td>${(() => {
+        const n = state().hands.filter(h => h.sessionId === s.id).length;
+        return n ? `<b>${n}</b>` : `<span class="tiny muted">未绑定</span> <button class="btn sm" data-act="go" data-v="session/${esc(s.id)}">去绑定</button>`;
+      })()}</td>
       <td><div class="row"><button class="btn sm" data-act="go" data-v="session/${esc(s.id)}">详情</button><button class="btn sm danger" data-act="delSession" data-id="${esc(s.id)}">删除</button></div></td></tr>`).join('') : '<tr><td colspan="8"><div class="empty">暂无对局</div></td></tr>'}
   </tbody></table></div></div>`;
 }
@@ -1796,8 +1849,10 @@ function cloudPanelHtml() {
   let body = '';
   if (!st.originOk) {
     badge = '<span class="cloud-badge off">本地模式</span>';
-    body = `<div class="notice info">当前访问域名 <span class="mono">${esc(st.origin)}</span> 不在云端白名单内，云端同步不可用。<br>云端版地址：<span class="mono">${esc(st.allowedOrigin)}</span><br><span class="tiny muted">云端密钥按域名精确授权，换域名后需重新发布；GitHub Pages 域名下自动保持本地模式。</span></div>
-      <div class="row" style="margin-top:8px"><button class="btn" disabled title="当前域名不支持云端同步">同步到云端</button></div>`;
+    /* V1.36：不再向用户暴露 127.0.0.1 / 内网地址——对用户无意义且显得像故障。
+     * 只说「当前环境不支持」+ 给出可用的云端版地址（公网域名）。 */
+    body = `<div class="notice info">当前环境不支持云端同步，数据仅保存在本机浏览器。<br>如需跨设备同步，请访问云端版：<span class="mono">${esc(st.allowedOrigin)}</span><br><span class="tiny muted">云端密钥按域名精确授权，GitHub Pages / 本地预览下自动保持本地模式，不影响其它功能。</span></div>
+      <div class="row" style="margin-top:8px"><button class="btn" disabled title="当前环境不支持云端同步">同步到云端</button></div>`;
   } else if (!st.sdkReady) {
     badge = '<span class="cloud-badge off">本地模式</span>';
     body = `<div class="notice info">云端 SDK 未加载（离线或 CDN 不可达）。当前所有数据仍保存在本机浏览器，功能不受影响；联网后刷新页面即可启用云端同步。</div>`;
@@ -1828,7 +1883,6 @@ function renderStats() {
   app.innerHTML = `<div class="page-head"><div><h1>统计面板</h1><p class="sub">基于已录入对局与手牌 · 红涨绿跌</p></div>
     <div class="chips">${[['7d', '7 天'], ['30d', '30 天'], ['quarter', '本季'], ['all', '全部']].map(([k, n]) => `<button class="chip ${ui.period === k ? 'on' : ''}" data-act="setPeriod" data-v="${k}">${n}</button>`).join('')}</div></div>
   <div class="notice ${s.sampleWarning ? '' : 'info'}" >样本偏差提示：VPIP / PFR / 3bet / bb·100 与平均每手盈利仅基于<b>已录入手牌</b>计算（n=${s.handCount}），非全部实战手数。${s.sampleWarning ? '<b>样本不足 100 手，统计不稳定。</b>' : ''}</div>
-  ${cloudPanelHtml()}
   <div class="grid g4" style="margin-top:12px">
     ${kpi('总场次', s.sessionCount)}
     ${kpi('总买入', money(s.totalBuyin))}
@@ -1845,10 +1899,12 @@ function renderStats() {
   </div>
   <div class="card"><div class="card-title"><h2>累计盈利曲线</h2><span class="tiny muted" id="curveTip">悬停 / 长按查看对局详情</span></div><div class="canvas-box"><canvas id="statCurve"></canvas></div></div>
   <div class="card"><h2>单局盈亏柱状图</h2><div class="canvas-box"><canvas id="statBars"></canvas></div></div>
-  <div class="grid g2">
-    <div class="card"><h2>按位置盈亏 (BB)</h2>${dimTable(s.byPosition)}</div>
-    <div class="card"><h2>按牌型盈亏 (BB)</h2>${dimTable(s.byClass)}</div>
-  </div>`;
+  ${s.handCount === 0
+    ? '<div class="card"><h2>按位置 / 按牌型盈亏</h2><div class="empty">数据不足：尚未绑定手牌。求解后在结果页点「绑定至对局」，这里会自动生成统计。</div></div>'
+    : `<details class="card fold-card" ${s.handCount >= 100 ? 'open' : ''}>
+      <summary class="fold-sum"><b>按位置 / 按牌型盈亏 (BB)</b><span class="tiny muted">${s.handCount < 100 ? `样本不足（n=${s.handCount}）· 展开查看` : `n=${s.handCount} · 点击收起`}</span></summary>
+      <div class="fold-body grid g2"><div><h3>按位置盈亏</h3>${dimTable(s.byPosition)}</div><div><h3>按牌型盈亏</h3>${dimTable(s.byClass)}</div></div>
+    </details>`}`;
 }
 function dimTable(obj) {
   const rows = Object.entries(obj).sort((a, b) => b[1] - a[1]);
@@ -1878,9 +1934,11 @@ function renderLibrary() {
       <td>${esc(h.stakes?.sb)}/${esc(h.stakes?.bb)}</td><td class="${pnlCls(handProfitBB(h))}">${h.result ? signed(handProfitBB(h)) + ' BB' : '—'}</td>
       <td>${(h.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('') || '—'}</td>
       <td><div class="row"><button class="btn sm" data-act="libOpen" data-id="${esc(h.id)}">打开</button>
-        <button class="btn sm" data-act="libFav" data-id="${esc(h.id)}">${h.favorite ? '★' : '☆'}</button>
-        <button class="btn sm" data-act="libHH" data-id="${esc(h.id)}">HH</button>
-        <button class="btn sm danger" data-act="libDel" data-id="${esc(h.id)}">删</button></div></td></tr>`).join('')}
+        <details class="row-menu"><summary class="btn sm" title="更多操作">⋯</summary><div class="row-menu-body">
+          <button class="btn sm block" data-act="libFav" data-id="${esc(h.id)}">${h.favorite ? '★ 取消收藏' : '☆ 收藏'}</button>
+          <button class="btn sm block" data-act="libHH" data-id="${esc(h.id)}">导出 HH 文本</button>
+          <button class="btn sm danger block" data-act="libDel" data-id="${esc(h.id)}">删除手牌</button>
+        </div></details></div></td></tr>`).join('')}
   </tbody></table></div>` : '<div class="empty">牌谱库为空，完成一次求解后会自动归档</div>'}</div>`;
 }
 
@@ -1895,15 +1953,17 @@ function renderBackup() {
     <button class="btn" data-act="go" data-v="stats">查看统计面板</button>
   </div><div class="small muted" style="margin-top:8px">上次备份：${esc(s.settings.lastBackupAt || '尚未备份')} · 共 ${s.sessions.length} 场对局 / ${s.hands.length} 手牌 / ${s.jobs.length} 个求解任务</div></div>
   <div class="card"><h2>导入</h2><div class="small muted">JSON 全量恢复，可选覆盖或合并（按 id 去重）。</div>
-    <div class="row" style="margin-top:8px"><button class="btn" data-act="impMerge">导入并合并</button><button class="btn" data-act="impOverwrite">导入并覆盖</button>
-      <input type="file" id="importFile" class="file-input" accept="application/json,.json"></div></div>
+    <div class="row" style="margin-top:8px"><button class="btn" data-act="impMerge">导入并合并</button><button class="btn danger" data-act="impOverwrite" title="高风险：用备份整体替换本地数据，需二次确认">导入并覆盖</button>
+      <input type="file" id="importFile" class="file-input" accept="application/json,.json"></div>
+    <div class="tiny muted" style="margin-top:6px">「合并」按 id 追加，保留现有数据；「覆盖」会替换本地台账，操作前会二次确认。两种导入都不会删除云端数据。</div></div>
   <div class="card"><h2>本地数据</h2>
     ${statLine('存储方式', 'IndexedDB（localStorage 镜像 / 降级）')}
     ${statLine('对局 / 手牌 / 任务', `${s.sessions.length} / ${s.hands.length} / ${s.jobs.length}`)}
     <div class="row" style="margin-top:10px"><button class="btn danger" data-act="clearAll">清理全部本地数据</button></div>
   </div>
   ${cloudPanelHtml()}
-  <div class="card"><h2>部署说明</h2><div class="small muted">纯静态站点，可直接推送到 GitHub 仓库并开启 GitHub Pages；无后端、无构建步骤。本地预览请通过 HTTP 服务打开（ES Module Worker 不支持 file:// 协议）。</div></div>`;
+  <details class="card fold-card"><summary class="fold-sum"><b>关于本站与部署说明</b><span class="tiny muted">开发者信息 · 默认收起</span></summary>
+    <div class="fold-body"><div class="small muted">纯静态站点，可直接推送到 GitHub 仓库并开启 GitHub Pages；无后端、无构建步骤。本地预览请通过 HTTP 服务打开（ES Module Worker 不支持 file:// 协议）。</div></div></details>`;
 }
 
 /* ---------------- 渲染后处理（Canvas 等） ---------------- */
@@ -2368,6 +2428,11 @@ async function handleAct(act, ds, ev) {
     case 'solve': beginSolve(); break;
     /* 结果页 */
     case 'resTab': ui.resTab = v; render(); break;
+    case 'openLesson': {
+      const d = $('#lessonDetail');
+      if (d) { d.open = true; d.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+      break;
+    }
     case 'freqCell': openFreqCellDetail(Number(ds.i), Number(ds.j)); break;
     case 'freqAction': openFreqActionDetail(v); break;
     case 'resDecision': {
@@ -2554,9 +2619,16 @@ document.addEventListener('change', e => {
     const file = e.target.files[0], mode = e.target.dataset.mode || 'merge';
     const reader = new FileReader();
     reader.onload = () => {
-      try { const r = importJSON(String(reader.result), mode); toast(`导入成功：${r.sessions} 场对局 / ${r.hands} 手牌`); render(); }
-      catch (err) { toast('导入失败：' + err.message); }
-      e.target.value = '';
+      const apply = () => {
+        try { const r = importJSON(String(reader.result), mode); toast(`导入成功：${r.sessions} 场对局 / ${r.hands} 手牌`); render(); }
+        catch (err) { toast('导入失败：' + err.message); }
+        e.target.value = '';
+      };
+      // V1.36：覆盖是高风险操作，选完文件后必须二次确认；合并保持原流程
+      if (mode === 'overwrite') confirmDialog('确认覆盖本地数据',
+        '将用所选备份整体替换本地对局 / 手牌 / 标签。此操作不可撤销，建议先导出当前备份。云端数据不受影响，但下次同步可能把云端旧数据拉回。',
+        apply, '确认覆盖');
+      else apply();
     };
     reader.readAsText(file);
   }
@@ -2565,9 +2637,9 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.35.0 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.36.0 · 翻前 / 翻后';
   render();
-  // V1.35.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
+  // V1.36.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。
   // 关键：seed 模块 276KB 动态 import 不能阻塞首屏 render —— 否则「新建复盘」向导的初始化
   // 会被推迟到 import 完成，测试/用户在此窗口内的操作会丢失。故放在 render 之后异步执行；

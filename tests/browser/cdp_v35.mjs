@@ -24,11 +24,11 @@ async function main() {
   await send('Page.enable'); await send('Runtime.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__errors=[];window.addEventListener("error",e=>window.__errors.push(String(e.message)));' });
   await send('Network.enable');
-  await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html#/stats` });
+  await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html#/backup` });
   for (let i = 0; i < 80; i++) { if (await ev("document.readyState==='complete' && !!document.querySelector('#app')?.innerHTML.length")) break; await sleep(200); }
   await sleep(900);
 
-  /* ============ 统计页：同步到云端按钮可见但禁用 ============ */
+  /* ============ V1.36：备份页云端面板（统计页不再重复） ============ */
   const panel = await ev(`(() => {
     const el = document.querySelector('#cloudPanel');
     if (!el) return null;
@@ -42,19 +42,16 @@ async function main() {
       btns, syncBtn: syncBtn || null
     };
   })()`);
-  ok('统计页云端面板仍在', !!panel && panel.title === '云端同步', panel ? panel.title : 'no panel');
+  ok('备份页云端面板仍在', !!panel && panel.title === '云端同步', panel ? panel.title : 'no panel');
   ok('徽标仍为「本地模式」（现有功能未受影响）', !!panel && panel.badge === '本地模式', panel ? panel.badge : '');
   ok('「同步到云端」按钮可见', !!(panel && panel.syncBtn), panel ? JSON.stringify(panel.btns) : 'no btns');
   ok('非白名单域名下按钮为禁用态', !!(panel && panel.syncBtn && panel.syncBtn.disabled === true), panel && panel.syncBtn ? JSON.stringify(panel.syncBtn) : 'none');
   ok('禁用态按钮无 data-act（不会误触发同步）', !!(panel && panel.syncBtn && panel.syncBtn.act === ''), panel && panel.syncBtn ? panel.syncBtn.act : 'none');
 
-  /* ============ 备份页同样可见 ============ */
+  /* ============ 统计页不再重复渲染 ============ */
+  await ev("location.hash='#/stats'; true"); await sleep(600);
+  ok('统计页不再出现云端面板', await ev(`!document.querySelector('#cloudPanel')`));
   await ev("location.hash='#/backup'; true"); await sleep(600);
-  const bp = await ev(`(() => { const el=document.querySelector('#cloudPanel'); if(!el) return null;
-    const b=[...el.querySelectorAll('button')].find(x=>x.textContent.trim()==='同步到云端');
-    return { title: el.querySelector('h2')?.textContent.trim()||'', btn: b ? {disabled:!!b.disabled} : null }; })()`);
-  ok('备份页也有云端面板', !!bp && bp.title === '云端同步', bp ? bp.title : 'none');
-  ok('备份页「同步到云端」按钮可见且禁用', !!(bp && bp.btn && bp.btn.disabled), bp ? JSON.stringify(bp.btn) : 'none');
 
   /* ============ 点选按钮不产生云端请求 ============ */
   await ev(`(() => { const el=document.querySelector('#cloudPanel'); const b=[...el.querySelectorAll('button')].find(x=>x.textContent.trim()==='同步到云端'); if(b) b.click(); return true; })()`);
@@ -71,8 +68,8 @@ async function main() {
   const lib = await ev(`document.body.textContent.includes('牌谱库')`);
   ok('牌谱库页面仍可用', lib === true);
 
-  /* ============ 手机适配 ============ */
-  await ev("location.hash='#/stats'; true"); await sleep(500);
+  /* ============ 手机适配（云端面板在备份页） ============ */
+  await ev("location.hash='#/backup'; true"); await sleep(500);
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }); await sleep(350);
   const m = await ev(`(() => { const ov = document.documentElement.scrollWidth - document.documentElement.clientWidth;
     const b = [...document.querySelectorAll('#cloudPanel button')].find(x=>x.textContent.trim()==='同步到云端');

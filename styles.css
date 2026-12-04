@@ -207,6 +207,10 @@ canvas{max-width:100%;display:block}
 .felt-slot.pending{opacity:.5;border-style:dashed;background:rgba(255,255,255,.14);color:rgba(255,255,255,.8)}
 .board-badge{margin-left:2px;font-size:9.5px;white-space:nowrap}
 .board-done{color:#9be7b4}.board-need{color:#ffd166}
+/* V1.36：下一张待选牌位呼吸高亮 + 牌桌内直接写「还差 N 张」，不用去侧栏找提示 */
+.felt-slot.need-pick{border-color:#ffd166;background:rgba(255,209,102,.18);animation:slotPulse 1.6s ease-in-out infinite}
+@keyframes slotPulse{0%,100%{box-shadow:0 0 0 2px rgba(255,209,102,.35)}50%{box-shadow:0 0 0 5px rgba(255,209,102,.75)}}
+.felt-board-hint{font-size:10px;color:#ffd166;text-align:center;line-height:1.4;margin:2px 0 0}
 .felt-street{font-size:10.5px;letter-spacing:1px;opacity:.75}
 .seat{position:absolute;transform:translate(-50%,-50%);background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:4px 7px;text-align:center;min-width:62px;box-shadow:0 1px 4px rgba(0,0,0,.12);transition:box-shadow .15s,transform .15s,opacity .15s}
 .seat .seat-nm{font-size:11.5px;font-weight:700;line-height:1.2}
@@ -312,6 +316,11 @@ canvas{max-width:100%;display:block}
   .wiz-foot{gap:8px;padding:8px 10px}
   .wiz-foot .foot-state{order:3;flex-basis:100%}
 }
+/* V1.36：窄屏取消吸底，避免悬浮操作栏盖住「对手手牌」等表单字段 */
+@media(max-width:900px){
+  .wiz-foot{position:static;box-shadow:none}
+  .app{padding-bottom:56px}
+}
 
 .progress{height:8px;background:var(--surface-2);border-radius:6px;overflow:hidden}
 .progress>i{display:block;height:100%;background:var(--accent);transition:width .2s}
@@ -383,6 +392,9 @@ canvas{max-width:100%;display:block}
 
 
 /* ---- 按街推进（V1.3） ---- */
+/* V1.36：发牌进度 / 推进设置 分组标签，避免与行动按钮混排 */
+.group-label{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:12px 0 2px;padding-left:2px}
+.group-label b{font-size:12.5px;color:var(--text)}
 .stage-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:10px 0}
 .stage-nav .stage{border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:10px;padding:8px 4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:54px;cursor:pointer}
 .stage-nav .stage b{font-size:12.5px;font-weight:600;white-space:nowrap}
@@ -556,8 +568,22 @@ canvas{max-width:100%;display:block}
 .play-surface .decision-panel .sz{padding:4px 1px}
 .play-surface .decision-panel .sz b{font-size:12px}
 .play-surface .decision-panel .sz em{font-size:9px}
-.play-surface .decision-panel .live-body{max-height:190px;overflow-y:auto}
+.play-surface .decision-panel .live-body{max-height:none;overflow:visible}
 .play-surface .decision-panel .why-line{font-size:11px;line-height:1.5}
+.live-why>summary,.res-details>summary,.fold-sum,.row-menu>summary{cursor:pointer;list-style:none}
+.live-why>summary::-webkit-details-marker,.res-details>summary::-webkit-details-marker,.fold-sum::-webkit-details-marker,.row-menu>summary::-webkit-details-marker{display:none}
+.live-why .why-body{margin-top:6px}
+.res-details>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:2px 0 10px;margin-bottom:10px;border-bottom:1px solid var(--line)}
+.res-details>summary b{font-size:14px}
+.fold-card{padding:0!important}
+.fold-sum{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:14px 16px}
+.fold-sum b{font-size:14px}
+.fold-body{padding:0 16px 16px}
+.verdict-card{border-left:4px solid var(--accent)}
+.vc-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.vc-edge{font-size:11.5px;color:var(--warn);background:var(--warn-soft);border-radius:8px;padding:6px 9px;margin-top:6px}
+.row-menu-body{display:grid;gap:4px;margin-top:6px;padding:6px;background:var(--surface-2);border-radius:8px;min-width:150px}
+.row-menu-body .btn{text-align:left;white-space:nowrap}
 .gate-inline{color:var(--warn)}
 .board-gate{border:1px dashed var(--warn);background:var(--warn-soft);border-radius:10px;padding:12px;text-align:center}
 .board-gate .bg-hd{display:flex;align-items:center;justify-content:center;gap:7px;color:#8a5607;font-size:13px}

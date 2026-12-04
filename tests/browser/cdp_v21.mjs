@@ -113,8 +113,13 @@ Turn: [Kd6h9s5s]  BB check, BTN bet 4.8`;
     const target = amts[0];
     await evalJs(`(() => { const b = [...document.querySelectorAll('.ac-raise_to .sz[data-amt]')].find(x => Number(x.dataset.amt) === ${target}); b?.click(); return !!b; })()`);
     await sleep(400);
-    const tl = await evalJs(`document.querySelector('#app').innerText.match(/加注至\\s*${target.toFixed(1)}\\s*BB/)?.[0] || ''`);
-    ok('点击求解档位可正确录入行动', !!tl, tl || 'no timeline match');
+    /* V1.36：「为什么推荐」改为默认折叠，innerText 不再含其文案。
+     * 直接校验时间线条目本身（更贴近断言本意：金额写入行动流）。 */
+    const tl = await evalJs(`(() => {
+      const hit = [...document.querySelectorAll('.tl-pill')].find(p => p.textContent.includes('${target.toFixed(1)}'));
+      return hit ? hit.textContent.replace(/\\s+/g,' ').trim() : '';
+    })()`);
+    ok('点击求解档位可正确录入行动', tl.includes('加注至 ' + target.toFixed(1)), tl || 'no timeline match');
   }
 
   const jsErr = await evalJs(`window.__errors || []`);
