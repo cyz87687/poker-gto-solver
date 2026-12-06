@@ -1,22 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.37.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.38.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.37.0';
+} from './hand.js?v=1.38.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.37.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.37.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.37.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.37.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.37.0';
-import { rangesForDecision } from './range-by-action.js?v=1.37.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.37.0';
+} from './db.js?v=1.38.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.38.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.38.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.38.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.38.0';
+import { rangesForDecision } from './range-by-action.js?v=1.38.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.38.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -26,6 +26,27 @@ const signed = v => (Number(v) > 0 ? '+' : '') + fmt(v);
 const pnlCls = v => Number(v) > 0 ? 'up' : Number(v) < 0 ? 'down' : '';
 const money = v => (state().settings.currency || '¥') + fmt(v);
 const today = () => new Date().toISOString().slice(0, 10);
+
+/* V1.38：向导里手动改过的配置项，牌谱导入时必须保留。
+ * 根因：useParsed 用 parseHH 返回的全新 hand 整体替换 wizard.hand，
+ * 导致先设「有效后手 300 BB」再粘贴 HH（Stacks: Hero=100）时，300 被 100 覆盖。
+ * 只保留用户显式改过的配置项，牌谱自身的牌/行动/位置/盲注保持权威。 */
+const MANUAL_EDIT_KEY = 'poker_wizard_manual_edits_v1';
+const PRESERVE_ON_IMPORT = new Set([
+  'stackBB', 'stackOverrideBB', 'potOverrideBB', 'sizes', 'allowCheckRaise',
+  'quality', 'result', 'deadCards', 'tags', 'note'
+]);
+function loadManualEdits() { try { return JSON.parse(localStorage.getItem(MANUAL_EDIT_KEY) || '{}') || {}; } catch { return {}; } }
+function saveManualEdits(m) { try { localStorage.setItem(MANUAL_EDIT_KEY, JSON.stringify(m || {})); } catch { /* 隐私模式下忽略 */ } }
+function clearManualEdits() { try { localStorage.removeItem(MANUAL_EDIT_KEY); } catch { /* ignore */ } }
+function applyManualEdits(h, edits) {
+  const kept = [];
+  for (const [path, val] of Object.entries(edits || {})) {
+    if (!PRESERVE_ON_IMPORT.has(path)) continue;
+    h[path] = val; kept.push(path);
+  }
+  return kept;
+}
 
 let wizard = null;
 let ui = { wizTab: 'wizard', resTab: null, period: 'all', filters: { sign: 'all', type: 'all', q: '' }, lib: { q: '', tag: '', fav: false }, act: { street: null, actor: null, bulk: false } };
@@ -102,7 +123,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.37.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.38.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -241,7 +262,7 @@ function submitSolve(h, decisionIndex) {
     params, cacheKey: key, req, status: 'queued', progress: 0, createdAt: new Date().toISOString()
   };
   upsertJob(job);
-  if (wizard) { clearDraft(); wizard = null; }
+  if (wizard) { clearDraft(); clearManualEdits(); wizard = null; }
   previewResult = null; ui.resTab = h.mode === 'exploit' ? 'exploit' : 'gto';
   go('result/' + job.id);
   queue.submit({
@@ -324,7 +345,8 @@ function ensureWizard() {
   wizard = {
     step: 1, hand, decisionIndex: null,
     stage: stageFromBoard((hand.board || []).length), paramsOpen: false,
-    wizTab: ui.wizTab, pasteText: '', parseInfo: null
+    wizTab: ui.wizTab, pasteText: '', parseInfo: null,
+    manualEdits: loadManualEdits(), importedStackBB: null
   };
   return wizard;
 }
@@ -362,7 +384,10 @@ function renderParseInfo(info) {
   if (info.errors.length) return `<div class="notice danger" style="margin-top:12px"><b>解析失败（${info.errors.length} 处）</b><br>${info.errors.map(e => `第 ${e.line} 行：${esc(e.msg)}`).join('<br>')}<br><span class="tiny">可点击「转为向导录入」手动填写。</span></div>`;
   const h = info.hand;
   const v = validateHand(h);
+  const edits = wizard && wizard.manualEdits ? wizard.manualEdits : {};
+  const keepStack = edits.stackBB != null && Number(edits.stackBB) !== Number(h.stackBB);
   return `<div class="notice info" style="margin-top:12px"><b>解析成功</b>：${esc(h.positions.hero)} ${h.heroCards.map(cardStr).join('')} · 公共牌 ${h.board.map(cardStr).join(' ')} · ${h.actions.length} 条行动 · 校验${v.ok ? '通过' : '存在 ' + v.errors.length + ' 处错误'}</div>
+  ${keepStack ? `<div class="notice" style="margin-top:8px">将<b>保留你设置的有效后手 ${esc(edits.stackBB)} BB</b>（牌谱标注 ${esc(h.stackBB)} BB）。导入后可在第 1 步调整。</div>` : ''}
   ${v.errors.length ? `<div class="notice danger" style="margin-top:8px"><b>该行动线不合逻辑，已拦截：</b><br>${v.errors.map(e => esc(e.path + '：' + e.msg)).join('<br>')}</div>` : ''}
   ${v.warnings.length ? `<div class="notice" style="margin-top:8px">${v.warnings.map(esc).join('<br>')}</div>` : ''}
   <div class="row" style="margin-top:10px"><button class="btn primary" data-act="useParsed" ${v.ok ? '' : 'disabled'}>使用此牌谱继续配置</button>${v.ok ? '' : '<button class="btn" data-act="useParsedForce">仍要载入并修正</button>'}</div>`;
@@ -378,6 +403,8 @@ function renderWizard(w) {
     ? '<span class="ready-ok">✓ 已满足解算条件</span>'
     : `<span class="ready-no">✕ 待补齐：${esc(firstBlocking(rd))}</span>`;
   return `<div class="card tight"><div class="stepper">${steps.map((s, i) => `${i ? '<span class="line"></span>' : ''}<span class="s ${w.step === i + 1 ? 'on' : ''}"><span class="n">${i + 1}</span>${s}</span>`).join('')}</div></div>
+  ${w.importedStackBB != null && Number(w.importedStackBB) !== Number(h.stackBB)
+    ? `<div class="notice" style="margin-bottom:8px">牌谱标注后手 <b>${esc(w.importedStackBB)} BB</b>；已按你设置的 <b>${esc(h.stackBB)} BB</b> 计算（起始买入，解算用扣除已投入后的剩余后手）。</div>` : ''}
   ${body}
   <div class="wiz-foot">
     ${w.step > 1 ? '<button class="btn" data-act="wizStep" data-v="1">上一步</button>' : '<span></span>'}
@@ -405,7 +432,7 @@ function wizardStep1(h) {
   return `<div class="card"><h2>① 对局基础</h2><div class="grid g3">
     <label class="field"><span>小盲 SB</span><input type="number" step="0.5" min="0" data-bind="stakes.sb" value="${esc(h.stakes.sb)}"></label>
     <label class="field"><span>大盲 BB</span><input type="number" step="0.5" min="0.1" data-bind="stakes.bb" value="${esc(h.stakes.bb)}"></label>
-    <label class="field"><span>有效后手 (BB)</span><input type="number" step="1" min="1" data-bind="stackBB" value="${esc(h.stackBB)}"></label>
+    <label class="field"><span>起始后手 / 买入 (BB)</span><input type="number" step="1" min="1" data-bind="stackBB" value="${esc(h.stackBB)}"><span class="tiny muted" style="display:block;margin-top:4px">每人起始筹码；解算时自动扣除已投入，使用剩余有效后手</span></label>
     <label class="field"><span>桌型</span><select data-bind="tableSize" data-refresh="1"><option value="6" ${h.tableSize === 6 ? 'selected' : ''}>6 人桌</option><option value="9" ${h.tableSize === 9 ? 'selected' : ''}>9 人桌</option></select></label>
     <label class="field"><span>Hero 位置</span><select data-bind="positions.hero" data-refresh="1">${pos.map(p => `<option value="${p}" ${h.positions.hero === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
     <label class="field"><span>对手位置</span><select data-bind="positions.villain">${pos.map(p => `<option value="${p}" ${h.positions.villain === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
@@ -1105,7 +1132,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.37.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.38.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -1464,7 +1491,7 @@ function wizardStep3(h) {
       <label class="field"><span>复盘用途（停止条件统一）</span><select data-bind="quality">${Object.values(CONVERGENCE_TARGETS).map(t => `<option value="${t.id}" ${(h.quality || 'daily') === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>
         <span class="tiny muted" style="display:block;margin-top:4px">${esc((CONVERGENCE_TARGETS[h.quality || 'daily'] || CONVERGENCE_TARGETS.daily).hint)}</span></label>
       <label class="field"><span>当前底池覆盖 (BB，留空用推算值)</span><input type="number" step="0.1" min="0.1" data-bind="potOverrideBB" value="${esc(h.potOverrideBB ?? '')}" placeholder="自动推算"></label>
-      <label class="field"><span>有效后手覆盖 (BB)</span><input type="number" step="1" min="1" data-bind="stackOverrideBB" value="${esc(h.stackOverrideBB ?? '')}" placeholder="自动推算"></label>
+      <label class="field"><span>有效后手覆盖 (BB)</span><input type="number" step="1" min="1" data-bind="stackOverrideBB" value="${esc(h.stackOverrideBB ?? '')}" placeholder="自动推算"><span class="tiny muted" style="display:block;margin-top:4px">留空自动推算；填入则直接作为解算后手（不扣已投入）</span></label>
     </div>
   </div>
   <div class="card"><h2>求解模式</h2>
@@ -2032,18 +2059,27 @@ function handleBind(target) {
   // 第 1 步改了座位设定后，清掉上一套手动行动者 / 补录状态
   if (String(path).startsWith('positions.') || path === 'tableSize') { ui.act.actor = null; ui.act.force = false; }
   let v = target.type === 'checkbox' ? target.checked : target.value;
+  // V1.38：记录用户显式改过的配置项，牌谱导入时回填（key 用 hand 上的规范字段名）
+  const record = (key, val) => {
+    if (!PRESERVE_ON_IMPORT.has(key)) return;
+    wizard.manualEdits = wizard.manualEdits || {};
+    wizard.manualEdits[key] = val;
+    saveManualEdits(wizard.manualEdits);
+  };
   if (target.type === 'number' || /^(stakes|stackBB|tableSize|intensity|potOverrideBB|stackOverrideBB|customSizes|deadText)$/.test(path)) {
     if (path === 'customSizes') {
       const arr = String(v).split(/[,，\s]+/).map(Number).filter(x => Number.isFinite(x) && x > 0 && x <= 3).slice(0, 4);
       h.customSizes = arr; if (arr.length) h.sizes = arr;
+      record('sizes', arr.slice());
       return;
     }
-    if (path === 'deadText') { h.deadCards = parseCardList(String(v)); return; }
-    if (path === 'potOverrideBB' || path === 'stackOverrideBB') { h[path] = v === '' ? null : Number(v); return; }
+    if (path === 'deadText') { const cards = parseCardList(String(v)); h.deadCards = cards; record('deadCards', cards.slice()); return; }
+    if (path === 'potOverrideBB' || path === 'stackOverrideBB') { const nv = v === '' ? null : Number(v); h[path] = nv; record(path, nv); return; }
     v = Number(v);
     if (path === 'tableSize') { h.tableSize = v === 9 ? 9 : 6; const pos = positionsFor(h.tableSize); if (!pos.includes(h.positions.hero)) h.positions.hero = 'BTN'; if (!pos.includes(h.positions.villain)) h.positions.villain = 'BB'; syncDistinctPositions(h); return; }
   }
   setPath(h, path, v);
+  record(path === 'deadText' ? 'deadCards' : path, v);
   if (String(path).startsWith('positions.')) syncDistinctPositions(h);
   saveDraft(h);
 }
@@ -2126,7 +2162,7 @@ async function handleAct(act, ds, ev) {
     case 'closeModal': closeModal(); break;
     case 'closeModalBg': if (ev && ev.target.classList.contains('modal')) closeModal(); break;
     case 'setPeriod': ui.period = v; render(); break;
-    case 'resetWizard': confirmDialog('清空重填', '将清空当前草稿并恢复默认牌谱，是否继续？', () => { wizard = null; clearDraft(); ensureWizard(); render(); }, '清空'); break;
+    case 'resetWizard': confirmDialog('清空重填', '将清空当前草稿并恢复默认牌谱，是否继续？', () => { wizard = null; clearDraft(); clearManualEdits(); ensureWizard(); render(); }, '清空'); break;
     /* 向导 */
     case 'wizTab': ui.wizTab = v; if (wizard) wizard.wizTab = v; render(); break;
     case 'wizStep': wizard.step = Number(v); saveWizard(); render(); break;
@@ -2141,11 +2177,17 @@ async function handleAct(act, ds, ev) {
     case 'useParsed':
     case 'useParsedForce': {
       const h = wizard.parseInfo.hand;
+      const hhStack = h.stackBB;
+      const edits = wizard.manualEdits || {};
+      const kept = applyManualEdits(h, edits); // V1.38：用户手动设置的后手等配置项优先于牌谱
+      wizard.importedStackBB = hhStack;
       wizard.hand = h; wizard.step = 2; wizard.decisionIndex = null;
       wizard.stage = stageFromBoard((h.board || []).length); wizard.paramsOpen = false;
       ui.wizTab = 'wizard'; wizard.wizTab = 'wizard';
       saveWizard(); render();
-      toast(v === 'useParsedForce' ? '已载入牌谱 · 请按红色标注修正不合逻辑的行动' : `已载入牌谱 · 当前阶段：${STREET_NAME[wizard.stage]}`);
+      const stackTip = kept.includes('stackBB') && Number(edits.stackBB) !== Number(hhStack)
+        ? ` · 已保留后手 ${edits.stackBB} BB（牌谱标注 ${hhStack} BB）` : '';
+      toast((v === 'useParsedForce' ? '已载入牌谱 · 请按红色标注修正不合逻辑的行动' : `已载入牌谱 · 当前阶段：${STREET_NAME[wizard.stage]}`) + stackTip);
       break;
     }
     case 'pickCard': openCardPicker(ds.kind, Number(ds.idx)); break;
@@ -2637,9 +2679,9 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.37.0 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.38.0 · 翻前 / 翻后';
   render();
-  // V1.37.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
+  // V1.38.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。
   // 关键：seed 模块 276KB 动态 import 不能阻塞首屏 render —— 否则「新建复盘」向导的初始化
   // 会被推迟到 import 完成，测试/用户在此窗口内的操作会丢失。故放在 render 之后异步执行；
