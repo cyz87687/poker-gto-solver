@@ -7,11 +7,11 @@
 import {
   matrixToCombos, comboEquityVsRange, bucketize, buildEquityMatrix,
   deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel, comboClass, comboStrength
-} from './cards.js?v=1.36.0';
-import { applyArchetypeToRange } from './range-by-action.js?v=1.36.0';
+} from './cards.js?v=1.37.0';
+import { applyArchetypeToRange } from './range-by-action.js?v=1.37.0';
 import {
   ARCHETYPE_PARAMS, rangeConditionParams, foldToRaiseByStreet, streetAdjustedRangeCondition
-} from './archetypes.js?v=1.36.0';
+} from './archetypes.js?v=1.37.0';
 
 export const N_BUCKETS = 10;
 /* V1.15：画像参数集中到 archetypes.js，solver-core 与范围派生层共用同一份口径 */
@@ -940,6 +940,82 @@ function matchUserAction(acts, user) {
   }
   return idx;
 }
+/* ---------------- V1.37：转牌专属下注范围（实际成牌 + 听牌） ---------------- */
+/**
+ * 背景：V1.26 的「按实际成牌牌力条件化」只覆盖河牌（board=5），转牌仍走 V1.22
+ * 起手牌强度档位切分（价值 75% + 诈唬 25% 覆盖几乎全部类别），betSet 虚宽到 216 组合，
+ * 顶对好踢脚面对 1/3 池被算出 100% 加注。但直接套河牌口径（只认两对+，一对全算过牌）
+ * 又走到另一极端（98.5% 弃牌）。转牌需要专属口径：
+ *   价值带 = 两对及以上 + 顶对/超对且踢脚 ≥ T（转牌顶对好踢脚可价值下注）
+ *   诈唬带 = 同花听 / 双端顺子听（含弱对+强听的半诈唬），按底池赔率配比
+ *   中间段 = 弱一对 / 无听高张 → 过牌跟注段，不进入下注范围
+ */
+function turnDrawStrength(cards) {
+  const sc = [0, 0, 0, 0];
+  const ranks = new Set();
+  for (const c of cards) {
+    sc[(c / 13) | 0]++;
+    ranks.add((c % 13) + 2);
+  }
+  if (ranks.has(14)) ranks.add(1);           // A 可作轮子顺子的 1
+  let flushDraw = false;
+  for (let s = 0; s < 4; s++) if (sc[s] >= 4) flushDraw = true;
+  let oesd = false, gutshot = false;
+  for (let hi = 5; hi <= 14; hi++) {
+    let cnt = 0, miss = -1;
+    for (let r = hi - 4; r <= hi; r++) { if (ranks.has(r)) cnt++; else miss = r; }
+    if (cnt !== 4) continue;
+    if (miss === hi - 4 || miss === hi) oesd = true;
+    else gutshot = true;
+  }
+  if (flushDraw && oesd) return 3;
+  if (flushDraw || oesd) return 2;
+  return gutshot ? 1 : 0;
+}
+
+/** 转牌组合的下注归类：{kind: value|bluff|semi|middle, score, draw} */
+function turnComboBetClass(c, board) {
+  const cards = [...board, c[0], c[1]];
+  const score = eval7(cards);
+  const cat = Math.floor(score / (15 ** 5));
+  if (cat >= 2) return { kind: 'value', score, draw: 0 };         // 两对及以上
+  const k = [];
+  let t = score;
+  for (let i = 0; i < 6; i++) { k.unshift(t % 15); t = Math.floor(t / 15); }
+  // k[0]=成牌类别，k[1]=对子点数（高张时为最大牌），k[2]=最大踢脚
+  const boardTop = Math.max(...board.map(x => (x % 13) + 2));
+  if (cat === 1 && k[1] >= boardTop && (k[2] || 0) >= 10) {
+    return { kind: 'value', score, draw: 0 };                      // 顶对/超对 + T 以上踢脚
+  }
+  const draw = turnDrawStrength(cards);
+  if (draw >= 2) return { kind: 'bluff', score, draw };            // 同花听 / 双端顺子听
+  if (draw === 1 && cat === 0) return { kind: 'semi', score, draw };
+  return { kind: 'middle', score, draw };
+}
+
+/** 计算转牌下注范围；无可识别价值带时返回 null（调用方回退 V1.22 类别口径） */
+function turnBetProfile(vc, board, facing, pot) {
+  const prof = vc.map(c => ({ c, ...turnComboBetClass(c, board) }));
+  const valueCombos = prof.filter(p => p.kind === 'value').map(p => p.c);
+  if (!valueCombos.length) return null;
+  let bluffPool = prof.filter(p => p.kind === 'bluff');
+  if (!bluffPool.length) bluffPool = prof.filter(p => p.kind === 'semi');
+  bluffPool.sort((a, b) => b.draw - a.draw || b.score - a.score);
+  const bluffRatio = clamp(facing / Math.max(1e-6, pot + facing), 0, 0.45);
+  const nBluff = Math.min(bluffPool.length,
+    Math.max(1, Math.round(valueCombos.length * bluffRatio / Math.max(1e-6, 1 - bluffRatio))));
+  const keys = new Set();
+  for (const c of valueCombos) keys.add(c[0] * 1000 + c[1]);
+  const bluffList = bluffPool.slice(0, nBluff).map(p => p.c);
+  for (const c of bluffList) keys.add(c[0] * 1000 + c[1]);
+  const betSet = vc.filter(c => keys.has(c[0] * 1000 + c[1]))
+    .sort((a, b) => eval7([...board, b[0], b[1]]) - eval7([...board, a[0], a[1]]));
+  return {
+    betSet, betValueList: valueCombos, betBluffList: bluffList,
+    betRule: '转牌两对+/顶对好踢脚为价值带 + 同花/顺子听牌按底池赔率配比当诈唬'
+  };
+}
+
 function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
   const hc = req.heroCards || [];
   if (hc.length !== 2) return null;
@@ -1004,11 +1080,19 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
      *  只有「翻前加注档位收窄的窄范围」（3bet/4bet/5bet，本身已含强度信息）才跳过。
      */
     const widthKind = req.rangeWidthInfo && req.rangeWidthInfo.kind ? String(req.rangeWidthInfo.kind) : '';
-    const isColdCall = widthKind === 'coldcall';
-    const narrowedByRaise = (req.villainRangePreNarrowed || !!req.rangeWidthInfo) && !isColdCall;
-    const riverFullRange = board.length >= 5 && !req.villainRangeLocked
-      && !narrowedByRaise
-      && String(req.mode || 'gto').toLowerCase() !== 'exploit';
+    /* V1.37：冷跟注 与 「开池→跟 3bet」都是翻前**防守**范围。它们虽被派生收窄，
+     * 但不含「翻前加注档位的强度信息」——对手翻后仍须按实际牌力选下注牌，
+     * 否则整段防守范围会被当成下注范围，顶对权益虚高。只有进攻方（3bet/4bet/5bet）
+     * 的窄范围才跳过翻后条件化。 */
+    const isDefensive = widthKind === 'coldcall' || widthKind === 'call3bet';
+    const narrowedByRaise = (req.villainRangePreNarrowed || !!req.rangeWidthInfo) && !isDefensive;
+    const rangeLockedForPostflop = !!req.villainRangeLocked && !isDefensive;
+    const gtoPostflop = String(req.mode || 'gto').toLowerCase() !== 'exploit';
+    const riverFullRange = board.length >= 5 && !rangeLockedForPostflop
+      && !narrowedByRaise && gtoPostflop;
+    const turnBet = board.length === 4 && !rangeLockedForPostflop
+      && !narrowedByRaise && gtoPostflop
+      ? turnBetProfile(vc, board, facing, pot) : null;
     let betSet, betValueList = [], betBluffList = [], betRule = '';
     if (riverFullRange) {
       const valueCombos = vc.filter(c => catOf(c) >= 2);
@@ -1026,6 +1110,11 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
       betValueList = valueCombos.slice();
       betBluffList = bluffPool.slice(0, nBluff);
       betRule = '两对及以上为价值带 + 最弱高张按底池赔率配比当诈唬';
+    } else if (turnBet) {
+      betSet = turnBet.betSet;
+      betValueList = turnBet.betValueList;
+      betBluffList = turnBet.betBluffList;
+      betRule = turnBet.betRule;
     } else {
       const clsMap = new Map();
       for (const c of vc) {

@@ -19,8 +19,8 @@
  * 设计约束：仅用于本次求解；不写回 hand.ranges，不改动 IndexedDB 已录数据。
  * Hero 手牌已知，其范围保持原样，避免手牌条件频率因手牌被排除而退化。
  */
-import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS } from './cards.js?v=1.36.0';
-import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.36.0';
+import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS } from './cards.js?v=1.37.0';
+import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.37.0';
 
 /** 52 choose 2 —— 全范围组合总数，宽度百分比以此为分母 */
 export const TOTAL_COMBOS = 1326;
@@ -506,6 +506,123 @@ export function buildPreflopRangeMatrix(hand, decisionIndex = Infinity, opts = {
   };
 }
 
+/* ---------------- V1.37：先开池、后跟 3bet 的防守范围 ---------------- */
+/**
+ * 背景（老大用 AcKd / Ad9h6sTd 转牌牌谱抓出的真实缺陷）：
+ *   CO 开池 4 → BTN 3bet 12.5 → CO 只 call 8.5。
+ *   旧实现：preflopCallerInfo 要求「全程无加注」→ CO 自己加注过，不触发冷跟注；
+ *   preflopRaiseTier 认 CO 为开池方（tier=2）→ 用「CO 开池 25%」范围，
+ *   把 AA/KK/QQ/AK 全留在范围里。但 CO 若持这些牌面对 3bet 必然 4bet 或弃牌，
+ *   只 call 说明其范围是「开池范围 − 4bet 段」，物理上不应含顶端牌。
+ *
+ * 物理口径：目标方先开池、对方 3bet、目标方只 call（未 4bet）→ 跟 3bet 防守范围。
+ * 宽度锚点取 CO 面对 BTN 标准 3bet ≈ 12%（全范围），按防守方位置 / 3bet 方位置 /
+ * 3bet 尺寸 / 后手深度修正，夹紧 [4, 30]。选牌用「跟 3bet 平跟倾向表」：
+ * 顶端 4bet 段权重为 0，小对子保留（set mining），同花连张按强度递减。
+ */
+const CALL3BET_ANCHOR_PCT = 12;
+const F_CALL3BET_DEF = { UTG: 0.55, LJ: 0.60, HJ: 0.68, MP: 0.66, CO: 0.82, BTN: 1.00, SB: 0.88, BB: 1.15 };
+const F_CALL3BET_AGG = { EP: 0.80, CO: 0.90, BTN: 1.00, SB: 1.08, BB: 1.15 };
+const CALL3BET_SIZE_F = [[3, 1.12], [4.5, 1.00], [7, 0.88], [Infinity, 0.75]];
+const CALL3BET_CLAMP = [4, 30];
+/** 面对 3bet 的 4bet / 弃牌段：绝不会只 call */
+const CALL3BET_4BET_SEG = ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo', 'AQs', 'AQo', 'AJs', 'AJo', 'KQs', 'KQo'];
+const CALL3BET_4BET_SET = new Set(CALL3BET_4BET_SEG);
+
+/** 目标方是否在「自己开池 → 对方 3bet → 自己只 call」的防守线上 */
+export function preflopCall3BetInfo(hand, side, decisionIndex = Infinity) {
+  const actions = (hand && hand.actions) || [];
+  const target = String(side || 'villain').toLowerCase();
+  const n = Math.max(0, Math.min(Number(decisionIndex) === Infinity ? actions.length : Number(decisionIndex), actions.length));
+  let open = null, re = null, called = false, reRaised = false;
+  let highest = Number(hand?.stakes?.sb) || 1;
+  for (let i = 0; i < n; i++) {
+    const a = actions[i];
+    if (String(a.street).toUpperCase() !== 'PREFLOP') continue;
+    const u = actorSide(hand, a);
+    const amt = Number(a.amountBB) || 0;
+    if (a.type === 'RAISE_TO' || a.type === 'ALLIN' || a.type === 'BET') {
+      if (amt <= highest + 1e-6) continue;
+      if (u === target && !open) open = { idx: i, amountBB: amt, actor: a.actor };
+      else if (u !== target && open && !re) re = { idx: i, amountBB: amt, side: u, actor: a.actor };
+      else if (u === target && re) reRaised = true;   // 目标方 4bet → 不是防守线
+      highest = amt;
+    } else if (a.type === 'CALL' && u === target && re) {
+      called = true;
+    }
+  }
+  if (!open || !re || !called || reRaised) return null;
+  const reraiserPos = (re.side === 'other'
+    ? String(re.actor || '').toUpperCase()
+    : sidePos(hand, re.side)) || String(re.actor || '').toUpperCase();
+  return {
+    openerPos: sidePos(hand, target), reraiserPos,
+    openAmountBB: open.amountBB, reraiseAmountBB: re.amountBB,
+    callAmountBB: Math.max(0, re.amountBB - open.amountBB)
+  };
+}
+
+/** 跟 3bet 目标宽度（绝对全范围 %） */
+export function targetCall3BetPct(info, opts = {}) {
+  const bb = Number(opts.bb) || 2;
+  const styleWidth = Number(opts.styleWidth) || 1;
+  const stackBB = Number(opts.stackBB) || 0;
+  const base = clamp(
+    CALL3BET_ANCHOR_PCT * (F_CALL3BET_DEF[RESPONDER_CLASS[info.openerPos]] ?? 0.82)
+      * (F_CALL3BET_AGG[OPENER_CLASS[info.reraiserPos]] ?? 1),
+    CALL3BET_CLAMP[0], CALL3BET_CLAMP[1]);
+  const f = stepF(CALL3BET_SIZE_F, (Number(info.reraiseAmountBB) || 0) / bb) * stepF(STACK_F, stackBB);
+  const pct = clamp(base * f * styleWidth, CALL3BET_CLAMP[0], CALL3BET_CLAMP[1]);
+  return { pct, basePct: base, f, styleWidth, openRel: (info.openAmountBB || 0) / bb, raiseRel: (info.reraiseAmountBB || 0) / bb };
+}
+
+/** 跟 3bet 的平跟倾向：顶端 4bet 段权重 0；99/TT 降权；其余沿用冷跟注图谱 */
+function call3betClassWeight(i, j) {
+  if (CALL3BET_4BET_SET.has(classLabelOf(i, j))) return 0;
+  const w = coldCallClassWeight(i, j);
+  if (!w) return 0;
+  const hi = Math.max(i, j);
+  if (i === j && hi >= 8) return w * 0.4;   // 99 / TT：混合档，降权
+  return w;
+}
+
+/** 为「先开池 → 跟 3bet」方派生范围；返回 null 表示不在该防守线 */
+export function buildCall3BetRangeMatrix(hand, decisionIndex = Infinity, opts = {}) {
+  const info = preflopCall3BetInfo(hand, opts.side || 'villain', decisionIndex);
+  if (!info) return null;
+  const base = hand?.ranges?.villain || null;
+  if (!base) return null;
+  const presetCombos = matrixToCombos(base, [], 0.02, TOTAL_COMBOS).length;
+  if (!presetCombos) return null;
+  const t = targetCall3BetPct(info, { bb: hand?.stakes?.bb, stackBB: opts.stackBB, styleWidth: opts.styleWidth });
+  const targetCombos = Math.max(1, Math.round(t.pct / 100 * TOTAL_COMBOS));
+  const posF = F_CALL3BET_DEF[RESPONDER_CLASS[info.openerPos]] ?? 0.82;
+  const aggF = F_CALL3BET_AGG[OPENER_CLASS[info.reraiserPos]] ?? 1;
+  const f = posF * aggF * (Number(opts.styleWidth) || 1);
+  const classes = [];
+  for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
+    const w0 = call3betClassWeight(i, j);
+    if (w0 <= 0) continue;
+    classes.push({ i, j, w: w0 * f, combos: i === j ? 6 : (i > j ? 4 : 12) });
+  }
+  if (!classes.length) return null;
+  classes.sort((a, b) => b.w - a.w || (b.i - a.i) || (b.j - a.j));
+  const matrix = emptyMatrix();
+  let acc = 0;
+  const used = [];
+  for (const c of classes) {
+    if (acc + c.combos > targetCombos) break;
+    matrix[c.i][c.j] = c.w;
+    acc += c.combos;
+    used.push({ label: classLabelOf(c.i, c.j), combos: c.combos, w: c.w });
+  }
+  if (!acc) return null;
+  return {
+    matrix, info, target: t, targetCombos, presetCombos,
+    actualCombos: acc, classes: used, excludedTop: CALL3BET_4BET_SEG.slice()
+  };
+}
+
 /**
  * 为本次求解派生双方范围。仅收窄对手（对手手牌未知，需从行动反推）；
  * Hero 手牌已知，保持其范围原样，确保手牌条件频率可用。
@@ -521,9 +638,14 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
   const mode = String(opts.mode || 'gto').toLowerCase();
   const styleWidth = mode === 'exploit' ? archetypeWidth(opts.archetype, opts.intensity) : 1;
   const sizeOpts = { side: 'villain', styleWidth, stackBB: opts.stackBB };
-  // V1.29：先按「加注方」派生；若不是加注方但翻前冷跟注，则按冷跟注口径收窄
-  let built = buildPreflopRangeMatrix(hand, decisionIndex, sizeOpts);
-  let kind = built ? 'raise' : null;
+  /* V1.37：派生优先级 —— 先判「开池 → 跟 3bet」防守线（否则会被误判成开池档、
+   * 保留 AA/KK/QQ/AK），再判纯加注方，最后判冷跟注方。三者互斥。 */
+  let built = buildCall3BetRangeMatrix(hand, decisionIndex, sizeOpts);
+  let kind = built ? 'call3bet' : null;
+  if (!built) {
+    built = buildPreflopRangeMatrix(hand, decisionIndex, sizeOpts);
+    if (built) kind = 'raise';
+  }
   if (!built) {
     built = buildColdCallRangeMatrix(hand, decisionIndex, sizeOpts);
     if (built) kind = 'coldcall';
@@ -537,13 +659,17 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
   }
   const t = built.target;
   const info = built.info;
-  const head = kind === 'coldcall'
-    ? `对手 ${info.openerPos} 开池（${t.openRel.toFixed(2)}x）· 冷跟注`
-    : info.tier === 2
-      ? `对手 ${info.openerPos} 开池（${t.openRel.toFixed(2)}x）`
-      : `对手 ${info.tierLabel}（对 ${info.openerPos} ${t.openRel.toFixed(2)}x 开池）`;  // V1.32：冷跟注方没有顶端范围 —— 面对开池会再加注的牌（AA/KK/QQ/AK 等）不会平跟
-  const topNote = kind === 'coldcall' && built.excludedTop && built.excludedTop.length
-    ? ` · 已剔除顶端再加注段（${built.excludedTop.join(' ')}：对手未再加注，这些牌不在他范围里）`
+  const head = kind === 'call3bet'
+    ? `对手 ${info.openerPos} 开池（${t.openRel.toFixed(2)}x）→ 跟 ${info.reraiserPos} 3bet（${t.raiseRel.toFixed(2)}x）`
+    : kind === 'coldcall'
+      ? `对手 ${info.openerPos} 开池（${t.openRel.toFixed(2)}x）· 冷跟注`
+      : info.tier === 2
+        ? `对手 ${info.openerPos} 开池（${t.openRel.toFixed(2)}x）`
+        : `对手 ${info.tierLabel}（对 ${info.openerPos} ${t.openRel.toFixed(2)}x 开池）`;
+  /* 冷跟注 / 跟 3bet 都是防守线：顶端再加注段不应出现在范围里。
+   * 注释并入同一分支，避免 UI 与教学卡再各自切一遍。 */
+  const topNote = (kind === 'coldcall' || kind === 'call3bet') && built.excludedTop && built.excludedTop.length
+    ? ` · 已剔除顶端${kind === 'call3bet' ? '4bet' : '再加注'}段（${built.excludedTop.join(' ')}：对手只 call 未再加注，这些牌不在他范围里）`
     : '';
   const note = `${head} · 范围收窄至全范围 ${t.pct.toFixed(1)}%`
     + `（GTO 基准 ${t.basePct.toFixed(1)}% × 结构修正 ${t.f.toFixed(2)} × 风格 ×${t.styleWidth.toFixed(2)}）`
@@ -553,13 +679,14 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
     fraction: built.targetCombos / built.presetCombos,
     note, widthInfo: {
       pct: t.pct, basePct: t.basePct, styleWidth: t.styleWidth, f: t.f,
-      tier: kind === 'coldcall' ? '冷跟注' : info.tierLabel,
-      tierCode: kind === 'coldcall' ? 1 : info.tier,
-      chainIndex: kind === 'coldcall' ? 1 : info.chainIndex,
+      tier: kind === 'call3bet' ? '跟3bet' : kind === 'coldcall' ? '冷跟注' : info.tierLabel,
+      tierCode: kind === 'call3bet' ? 2 : kind === 'coldcall' ? 1 : info.tier,
+      chainIndex: kind === 'call3bet' ? 2 : kind === 'coldcall' ? 1 : info.chainIndex,
       kind,
-      openerPos: info.openerPos, responderPos: info.responderPos,
+      openerPos: info.openerPos,
+      responderPos: info.responderPos || info.openerPos,
       openRel: t.openRel, raiseRel: t.raiseRel,
-      excludedTop: kind === 'coldcall' ? (built.excludedTop || []) : [],
+      excludedTop: (kind === 'coldcall' || kind === 'call3bet') ? (built.excludedTop || []) : [],
       targetCombos: built.targetCombos, actualCombos: built.actualCombos, totalCombos: TOTAL_COMBOS
     }
   };

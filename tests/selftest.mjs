@@ -1,7 +1,7 @@
 /* selftest.mjs —— 纯逻辑自测（Node 运行：npm test / node tests/selftest.mjs） */
 import {
   parseCard, cardStr, eval7, presetMatrix, emptyMatrix, matrixToCombos,
-  comboEquityVsRange, mulberry32, applyRangeWidth, rankStrength, comboStrength, RANGE_PRESETS
+  comboEquityVsRange, mulberry32, applyRangeWidth, rankStrength, comboStrength, RANGE_PRESETS, RANKS
 } from '../js/cards.js';
 import {
   parseHH, validateHand, deriveState, serializeHH, defaultHand, heroDecisionIndices, pendingHeroDecision,
@@ -20,7 +20,8 @@ import {
 import {
   rangesForDecision, preflopRaiseLevel, raiseLevelFraction, narrowRangeTop, applyArchetypeToRange,
   preflopRaiseTier, archetypeWidth, targetWidthPct, TOTAL_COMBOS,
-  preflopCallerInfo, targetColdCallPct, coldCallClassWeight
+  preflopCallerInfo, targetColdCallPct, coldCallClassWeight,
+  preflopCall3BetInfo, targetCall3BetPct
 } from '../js/range-by-action.js';
 import {
   actionKind, freqItems, comboCodesForClass, comboKey, threeWay,
@@ -2121,6 +2122,83 @@ console.log('\n[43] V1.34 频率详情弹窗与频率表同口径（单牌级）
   const otherHtml = freqCellHtml({ label: 'AQs', cell: bucket, items, combos: [], focusCode: 'AsJs', mode: 'gto' });
   ok('[V1.34] 非焦点格仍用桶级（100% 跟注）并标注类别平均',
     /跟注 100\.0%/.test(otherHtml) && /同类别组合平均/.test(otherHtml));
+}
+
+console.log('\n[44] V1.37 跟3bet防守范围 + 转牌专属条件化');
+{
+  const HH37 = [
+    'Game: NLHE', 'Stakes: SB=1 BB=2', 'Table: 6max', 'Hero: BTN [AcKd]',
+    'Stacks: Hero=100 Villain=100 (BB)',
+    'Preflop:  CO raise 4.0, BTN raise 12.5, CO call 8.5',
+    'Flop: [Ad9h6s]  CO check, BTN check',
+    'Turn: [Ad9h6sTd]  CO bet 13.0'
+  ].join('\n');
+  const h = parseHH(HH37).hand;
+  const idx = pendingHeroDecision(h).index;
+  const st = deriveState(h, idx);
+  const info = preflopCall3BetInfo(h, 'villain', idx);
+  ok('[V1.37] 识别「CO 开池 → 跟 BTN 3bet」防守线',
+    !!info && info.openerPos === 'CO' && info.reraiserPos === 'BTN' && info.callAmountBB === 8.5,
+    JSON.stringify(info));
+  const hh4bet = parseHH(HH37.replace('CO call 8.5', 'CO raise 30.0, BTN call 17.5')).hand;
+  ok('[V1.37] 4bet 线不误判为跟 3bet 防守',
+    preflopCall3BetInfo(hh4bet, 'villain', hh4bet.actions.length) === null);
+  const t = targetCall3BetPct(info, { bb: 2, stackBB: 87.5 });
+  ok('[V1.37] 跟 3bet 宽度落在合理区间 [4, 30]', t.pct >= 4 && t.pct <= 30, t.pct.toFixed(2) + '%');
+
+  const rr = rangesForDecision(h, idx, { mode: 'gto', stackBB: 87.5 });
+  ok('[V1.37] 派生 kind=call3bet（不再误判为开池档）', rr.widthInfo?.kind === 'call3bet', rr.widthInfo?.kind);
+  const combos = matrixToCombos(rr.villain, [], 0.02, TOTAL_COMBOS);
+  const lab = c => {
+    const a = RANKS[c[0] % 13], b = RANKS[c[1] % 13];
+    return a === b ? a + b : (c[0] % 13 > c[1] % 13 ? a + b + 's' : a + b + 'o');
+  };
+  const labels = combos.map(lab);
+  const top4 = ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo', 'AQs', 'AQo', 'AJs', 'AJo', 'KQs', 'KQo'];
+  ok('[V1.37] 顶端 4bet 段全部剔除（AA/KK/QQ/JJ/AK/AQ/KQ）',
+    top4.every(x => !labels.includes(x)), labels.filter(x => top4.includes(x)).join(' '));
+  ok('[V1.37] 防守范围约 8~12% 全范围', combos.length >= 80 && combos.length <= 160, combos.length + ' 组合');
+
+  const req37 = {
+    board: st.board, heroCards: h.heroCards, villainCards: [], deadCards: [],
+    heroRange: rr.hero, villainRange: rr.villain,
+    heroGateRange: rr.heroGate?.matrix || null,
+    villainRangeLocked: rr.villainLevel > 0, villainRangePreNarrowed: rr.widthInfo != null,
+    rangeWidthInfo: rr.widthInfo,
+    pot: st.pot, stack: st.stack, facingBet: st.facingBet, heroOOP: st.heroOOP,
+    oppChecked: st.oppChecked, oppStack: st.rem?.villain,
+    sizes: h.sizes, allowCheckRaise: true, preset: 'fast',
+    mode: 'gto', archetype: 'tag', intensity: 1,
+    decisionNode: 'TURN|BTN|vs_bet', decisionIndex: idx, stage: 'TURN', iterations: 1800
+  };
+  const r37 = solveCore(req37, () => {});
+  // 手牌级策略在 focus.strategy（r.actions 是桶级 CFR 输出，两者本就不同）
+  const focusActs = r37.focus.strategy;
+  const callA = focusActs.find(a => a.type === 'CALL');
+  const raiseFreq = focusActs.filter(a => a.type === 'RAISE' || a.type === 'ALLIN')
+    .reduce((s, a) => s + a.freq, 0);
+  ok('[V1.37] 转牌顶对好踢脚以跟注为主（≥80%）', !!callA && callA.freq >= 0.8,
+    callA ? (callA.freq * 100).toFixed(1) + '%' : 'no call');
+  ok('[V1.37] 加注频率从 100% 降到 <20%', raiseFreq < 0.2, (raiseFreq * 100).toFixed(1) + '%');
+  const c37 = r37.focus && r37.focus.conditional;
+  ok('[V1.37] 使用转牌专属下注条件化口径', !!c37 && /转牌/.test(c37.betRule || ''), c37 && c37.betRule);
+  ok('[V1.37] 对手下注范围显著收窄（betCombos < 60）', !!c37 && c37.betCombos > 0 && c37.betCombos < 60,
+    c37 && c37.betCombos);
+  ok('[V1.37] 手牌级 eqCall 回落到合理区间（≤0.6）', !!c37 && c37.eqCall <= 0.6,
+    c37 && c37.eqCall);
+
+  // 河牌口径不受影响：board=5 时仍显示河牌规则
+  const riverReq = {
+    ...req37,
+    board: [parseCard('Ad'), parseCard('9h'), parseCard('6s'), parseCard('Td'), parseCard('2c')]
+  };
+  delete riverReq.rangeWidthInfo;
+  riverReq.villainRangePreNarrowed = false;
+  riverReq.villainRangeLocked = false;
+  const rRiver = solveCore(riverReq, () => {});
+  ok('[V1.37] 河牌仍用原有条件化口径（未被转牌分支覆盖）',
+    /两对及以上/.test((rRiver.focus && rRiver.focus.conditional?.betRule) || ''),
+    rRiver.focus && rRiver.focus.conditional?.betRule);
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);
