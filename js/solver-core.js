@@ -7,11 +7,11 @@
 import {
   matrixToCombos, comboEquityVsRange, bucketize, buildEquityMatrix,
   deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel, comboClass, comboStrength
-} from './cards.js?v=1.39.0';
-import { applyArchetypeToRange } from './range-by-action.js?v=1.39.0';
+} from './cards.js?v=1.40.0';
+import { applyArchetypeToRange } from './range-by-action.js?v=1.40.0';
 import {
   ARCHETYPE_PARAMS, rangeConditionParams, foldToRaiseByStreet, streetAdjustedRangeCondition
-} from './archetypes.js?v=1.39.0';
+} from './archetypes.js?v=1.40.0';
 
 export const N_BUCKETS = 10;
 /* V1.15：画像参数集中到 archetypes.js，solver-core 与范围派生层共用同一份口径 */
@@ -770,7 +770,12 @@ export function solveCore(req, onProgress = () => {}) {
     for (let a = 0; a < N_BUCKETS; a++) for (let b = 0; b < N_BUCKETS; b++) {
       ctx.E_raise[a][b] = Math.max(ctx.E_raise[a][b], ctx.E_call[a][b] - 0.02);
     }
-    // 隐含赔率：仅 Hero call 路径计入「后续街击中提升牌」的期望收益；河牌为 0。
+    /* 隐含赔率（V1.40 修正量纲）：
+     * 隐含赔率是「额外能赢多少」，其**价值上限是底池**，不是有效后手。
+     * 旧口径 `implied = 提升空间 × 有效后手 × 实现系数` 会放大数十倍
+     * （本手有效后手 278 BB → 隐含赔率 2.73 BB，而权益收益本身仅 0.68 BB）。
+     * 改为按底池缩放：隐含赔率与底池同量级，才符合「赢不到超过底池的钱」。 */
+    // 仅 Hero call 路径计入「后续街击中提升牌」的期望收益；河牌为 0。
     // improve[b] = max(0, 0.55 - 桶均权益)：边缘牌提升空间大，坚果/垃圾牌提升小。
     // realization：IP 0.35 / OOP 0.20；深码(≥150BB)再 ×0.7（隐含赔率更难兑现）。
     ctx.implied = new Float64Array(N_BUCKETS);
@@ -778,9 +783,10 @@ export function solveCore(req, onProgress = () => {}) {
       const bEq = new Float64Array(N_BUCKETS), bCnt = new Float64Array(N_BUCKETS);
       heroCombos.forEach((c, i) => { bEq[hb.bucketOf[i]] += heroEq[i]; bCnt[hb.bucketOf[i]]++; });
       const realization = (req.heroOOP ? 0.20 : 0.35) * ((Number(req.stack) || 0) >= 150 ? 0.7 : 1);
+      const potBase = Math.max(1, Number(req.pot) || 0);
       for (let b = 0; b < N_BUCKETS; b++) {
         const eq = bCnt[b] ? bEq[b] / bCnt[b] : 0.5;
-        ctx.implied[b] = Math.max(0, 0.55 - eq) * (Number(req.stack) || 0) * realization;
+        ctx.implied[b] = Math.max(0, 0.55 - eq) * potBase * realization;
       }
     }
   }
@@ -1257,8 +1263,21 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
       }
       // 临界组合按「对 Hero 的权益」降序，风格取前 styleContFrac 继续
       // → TAG 继续人多但范围更弱，LAG 继续人少但更强（V1.17 的解耦语义保留）。
+      /* V1.40：临界组的保留比例按**加注尺度**折扣。
+       * 物理依据：临界组是「勉强划算」的组合（needEquity ≤ 权益 < needEquity×1.5）。
+       * 加注越大，弱牌越没有理由跟 —— 面对 1.67 倍底池的加注，AQo/AJs 这类
+       * 弱一对必然弃牌。旧口径一律按 styleContFrac（默认 0.65）保留，
+       * 导致「加注几乎不被跟注」→ eqCont 虚高（如顶对 A 对 0.895）→
+       * 加注 EV 虚高 → 出现「顶对 A 转牌加注 42%」这类失真结论。
+       * 折扣口径：加注占底池的比例越大，临界组保留得越少。 */
+      const raiseRatio = pot > 0 ? (invest - facing) / pot : 0;   // 加注额相对底池的比例
+      const scaleDisc = raiseRatio >= 1.0 ? 0.15
+        : raiseRatio >= 0.75 ? 0.35
+          : raiseRatio >= 0.5 ? 0.6
+            : raiseRatio >= 0.25 ? 0.85 : 1;
+      const marginalKeep = Math.round(marginal.length * styleContFrac * scaleDisc);
       marginal.sort((a, b) => (eqOf.get(b[0] * 1000 + b[1]) || 0) - (eqOf.get(a[0] * 1000 + a[1]) || 0));
-      const mKeep = Math.round(marginal.length * styleContFrac);
+      const mKeep = marginalKeep;                       // V1.40：按加注尺度折扣后的保留数
       const keptMarginal = marginal.slice(0, mKeep);
       const droppedMarginal = marginal.length - mKeep;
       const callCombos = callSet.concat(keptMarginal);
@@ -1282,10 +1301,23 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
       };
     };
     const investOf = (a) => (a.raiseTo != null ? a.raiseTo : (a.amount || 0) + facing);
-    // 隐含赔率按「手牌级提升潜力」算，而非桶均权益（高权益桶里的 KK 无提升空间，
-    // 但同桶的 K4 击中 4 可成两对——桶均值会把这种差异抹平）。
-    // 采样 1 张 turn：eq_next 相对 eq_now 的正向提升均值 × 有效后手 × 实现系数。
+    /* 隐含赔率（V1.40 修正两处缺陷）：
+     *
+     * ① **量纲错误**：旧口径 implied = 权益提升空间 × 有效后手 × 实现系数。
+     *    隐含赔率的价值上限是**底池**（最多赢下这个底池），不是后手。
+     *    实测本手有效后手 278 BB → implied 2.73 BB，而权益收益本身仅 0.68 BB，
+     *    隐含赔率竟是权益收益的 4 倍 —— 量级失真，直接把 marginal 的 call 推成高频率。
+     * ② **重复计入**：eqCall = comboEquityVsRange(..., board, 2048) 在 board<5 时
+     *    走蒙特卡洛采样到摊牌（need = 5 - board.length），权益**已经包含**河牌结果。
+     *    再叠一层「后续街提升收益」就是重复计算。
+     *
+     * 修正后口径：
+     *  - 基准从「有效后手」改为「底池」（隐含赔率与底池同量级）；
+     *  - 隐含赔率只保留 eqCall **未覆盖**的部分 —— 按「河牌改善的期望收益占比」
+     *    折算，且显式记录重叠量到 impliedOverlap 供诊断，不再叠加进 CALL EV。
+     */
     let implied = ctx.implied ? (ctx.implied[b] || 0) : 0;
+    let impliedOverlap = 0;
     if (board.length < 5 && board.length > 0) {
       const pool = deckExcluding([...hc, ...board]);
       if (pool.length) {
@@ -1299,7 +1331,14 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
           gain += Math.max(0, eqNext - eqNow); m++;
         }
         const realization = (req.heroOOP ? 0.20 : 0.35) * ((Number(req.stack) || 0) >= 150 ? 0.7 : 1);
-        implied = (gain / Math.max(1, m)) * (Number(req.stack) || 0) * realization;
+        /* 基准：底池（隐含赔率最多赢下底池） */
+        const potBase = Math.max(1, pot);
+        implied = (gain / Math.max(1, m)) * potBase * realization;
+        /* V1.40：eqCall 已按蒙特卡洛采样河牌，其权益本身已包含「河牌改善」的期望。
+         * 因此这里**不再把隐含赔率叠加进 CALL EV**（否则是同一份收益算两遍），
+         * 只记录重叠量供诊断。 */
+        impliedOverlap = implied;
+        implied = 0;
       }
     }
     // 加注/全下的三分支记账（V1.22-②③⑤）：拆成 fold / call / rr 三段，便于结果页与自测核对
@@ -1309,11 +1348,14 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
       const resp = opponentResponse(invest, a.type === 'ALLIN');
       const foldP = resp.foldP, callP = resp.callP, rrP = resp.rrP;
       // V1.20 记账修正：pot = req.pot 已含对手这手下注额 facing
-      //   · 对手弃牌：底池 = pot + invest，Hero 赢回自己的投入 → 净收益 = pot
-      //     （旧式 pot - (to - facing) 漏算了自己多投的那段，虚低弃牌分支）
+      //   · 对手弃牌：底池 = pot + (invest - facing)（只加 Hero 本街新投入的那段），
+      //     Hero 总投入 = invest → 净收益 = pot - facing
+      //     （旧式 potIfFold = pot + invest 假设底池加满 invest，多算了一次 facing，
+      //      每遇一次弃牌分支就虚高 facing 的 BB —— V1.40 实测在「底池 39 / 加注至 65」
+      //      的节点上虚高 13 BB，直接把加注 EV 顶成正值）
       //   · 对手跟注：对手再补 (invest - facing) → 底池 = pot + invest + (invest - facing)
       //     （旧式 pot + invest*2 多算了一个 facing，虚高被跟注分支）
-      const potIfFold = pot + invest;
+      const potIfFold = pot + (invest - facing);
       const potIfCall = resp.potIfCall;
       const eqCont = resp.eqCont;
       const foldPart = foldP * (potIfFold - invest);
@@ -1411,12 +1453,14 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
         pot: Math.round(pot * 100) / 100,
         invest: Math.round(partsDiag.invest * 100) / 100,
         potIfCall: Math.round(partsDiag.potIfCall * 100) / 100,
-        foldP: Math.round(partsDiag.foldP * 1000) / 1000,
-        callP: Math.round(partsDiag.callP * 1000) / 1000,
-        rrP: Math.round(partsDiag.rrP * 1000) / 1000,
-        foldPart: Math.round(partsDiag.foldPart * 100) / 100,
-        callPart: Math.round(partsDiag.callPart * 100) / 100,
-        rrPart: Math.round(partsDiag.rrPart * 100) / 100,
+        /* V1.40：概率与金额统一到 4 位小数 —— 原先 foldP 3 位 / foldPart 2 位
+         * 精度不一致，导致「foldPart == foldP × (pot − facing)」的自测对不上账（差 0.02）。 */
+        foldP: Math.round(partsDiag.foldP * 10000) / 10000,
+        callP: Math.round(partsDiag.callP * 10000) / 10000,
+        rrP: Math.round(partsDiag.rrP * 10000) / 10000,
+        foldPart: Math.round(partsDiag.foldPart * 10000) / 10000,
+        callPart: Math.round(partsDiag.callPart * 10000) / 10000,
+        rrPart: Math.round(partsDiag.rrPart * 10000) / 10000,
         total: Math.round(partsDiag.ev * 100) / 100,
         rrDetail: partsDiag.rrDetail ? {
           rrTo: Math.round(partsDiag.rrDetail.rrTo * 100) / 100,

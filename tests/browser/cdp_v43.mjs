@@ -39,8 +39,8 @@ async function main() {
 
   /* A. 源码静态核查 */
   const [appSrc, fvSrc] = await Promise.all([
-    fetch(`${base}/js/app.js?v=1.39.0`).then(r => r.text()),
-    fetch(`${base}/js/freq-view.js?v=1.39.0`).then(r => r.text())
+    fetch(`${base}/js/app.js?v=1.40.0`).then(r => r.text()),
+    fetch(`${base}/js/freq-view.js?v=1.40.0`).then(r => r.text())
   ]);
   ok('频率详情支持单牌级口径入参', /focusFreq/.test(fvSrc) && /isFocus/.test(fvSrc) && /gtoFocusFreq/.test(fvSrc));
   ok('app 侧传入手牌级频率并排除焦点手牌阻挡',
@@ -48,7 +48,7 @@ async function main() {
 
   /* B. 端到端 */
   for (let i = 0; i < 120; i++) { try { const r = await fetch(`${base}/index.html`); if (r.ok) break; } catch {} await sleep(300); }
-  const navUrl = `${base}/index.html?v=1.39.0#/new`;
+  const navUrl = `${base}/index.html?v=1.40.0#/new`;
   await send('Page.navigate', { url: navUrl });
   let booted = false;
   for (let attempt = 0; attempt < 3 && !booted; attempt++) {

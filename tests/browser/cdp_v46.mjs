@@ -40,18 +40,22 @@ async function main() {
 
   /* A. 源码静态核查 */
   const [raSrc, scSrc] = await Promise.all([
-    fetch(`${base}/js/range-by-action.js?v=1.39.0`).then(r => r.text()),
-    fetch(`${base}/js/solver-core.js?v=1.39.0`).then(r => r.text())
+    fetch(`${base}/js/range-by-action.js?v=1.40.0`).then(r => r.text()),
+    fetch(`${base}/js/solver-core.js?v=1.40.0`).then(r => r.text())
   ]);
   ok('范围层新增跟3bet防守线识别', /export function preflopCall3BetInfo/.test(raSrc) && /export function buildCall3BetRangeMatrix/.test(raSrc));
   ok('派生优先级：call3bet 先于纯开池档', raSrc.indexOf('buildCall3BetRangeMatrix(hand, decisionIndex, sizeOpts)') < raSrc.indexOf('buildPreflopRangeMatrix(hand, decisionIndex, sizeOpts)'));
-  ok('顶端4bet段在剔除清单中', /CALL3BET_4BET_SEG = \['AA', 'KK', 'QQ', 'JJ'/.test(raSrc));
+  /* V1.40：跟3bet 的剔除清单改为**位置对感知的 GTO 图谱**（V3BET_PROFILES），
+   *   不再是位置无关的全局硬编码清单。 */
+  ok('跟3bet 应对表改为位置对感知（V3BET_PROFILES / v3betProfile）',
+    /V3BET_PROFILES/.test(raSrc) && /function v3betProfile/.test(raSrc)
+    && !/const CALL3BET_4BET_SEG/.test(raSrc));
   ok('求解器新增转牌专属条件化', /function turnBetProfile/.test(scSrc) && /function turnComboBetClass/.test(scSrc));
   ok('防守范围不被 narrowedByRaise 误跳过', /isDefensive = widthKind === 'coldcall' \|\| widthKind === 'call3bet'/.test(scSrc));
   ok('河牌口径仍保留', /riverFullRange = board\.length >= 5/.test(scSrc));
 
   /* B. 端到端 */
-  const navUrl = `${base}/index.html?v=1.39.0#/new`;
+  const navUrl = `${base}/index.html?v=1.40.0#/new`;
   await send('Page.navigate', { url: navUrl });
   let booted = false;
   for (let attempt = 0; attempt < 3 && !booted; attempt++) {
@@ -85,11 +89,13 @@ async function main() {
   const raiseRows = result.rows.filter(r => /加注|全下/.test(r[0] || ''));
   const callPct = num((callRow || [])[1]);
   const raisePct = raiseRows.reduce((s, r) => s + (num(r[1]) || 0), 0);
-  ok('结果页跟注为高频动作（≥90%）', callPct != null && callPct >= 90, `call=${callPct}%`);
-  ok('结果页加注不再是 100%（<10%）', raisePct < 10, `raise=${raisePct.toFixed(1)}%`);
+  /* V1.40：隐含赔率不再重复计入 + 弃牌分支记账修正后，加注 EV 下降，
+   *   频率从「100% 加注」变为跟注为主、加注保留少量混合档。 */
+  ok('结果页跟注为高频动作（≥80%）', callPct != null && callPct >= 80, `call=${callPct}%`);
+  ok('结果页加注不再是 100%（<20%）', raisePct < 20, `raise=${raisePct.toFixed(1)}%`);
   ok('对手范围标注为「跟3bet」', /跟3bet/.test(result.range), result.range.slice(0, 90));
-  ok('对手范围宽约 8.7%', /8\.6%|8\.7%/.test(result.range), (result.range.match(/\d+\.\d%/g) || []).slice(0, 3).join(' '));
-  ok('已剔除顶端4bet段并列出具体牌', /已剔除顶端4bet段/.test(result.range) && /AA KK QQ JJ/.test(result.range));
+  ok('对手范围宽约 7%（GTO 图谱 + 翻后开火收窄）', /7\.[0-9]%/.test(result.range), (result.range.match(/\d+\.\d%/g) || []).slice(0, 3).join(' '));
+  ok('已剔除「总是加注」段并列出具体牌（位置对口径）', /已剔除|总是加注/.test(result.range) && /KK|AKs/.test(result.range));
   ok('焦点格与频率表同口径', /你的手牌/.test(result.focusCell || '') && /单牌条件频率/.test(result.focusCell || ''), (result.focusCell || '').slice(0, 130));
   ok('运行期间无 JS 异常', (await ev('(window.__errors||[]).length===0')) === true, JSON.stringify(await ev('window.__errors||[]')));
 

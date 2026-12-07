@@ -68,9 +68,14 @@ async function main() {
   const qjsTip = await ev(`(() => { const c=[...document.querySelectorAll('#heatHero .strat-grid .cell')].find(x=>x.textContent.trim()==='QJs'); return c ? (c.getAttribute('title')||'') : ''; })()`);
   ok('河牌坚果 QJs 主策略为加注', /主策略 加注/.test(qjsTip) && /加 100%/.test(qjsTip), qjsTip.slice(0, 140));
 
-  // ④ 弱牌 K4 仍以跟注为主
+  /* ④ 弱牌 K4：河牌 39.1 into 58.4（67% 底池）大注下应弃牌
+   * V1.40：对手范围随街更新后，其河牌下注范围剔除了弱对子（88/99/JJ）——
+   * 它们在 67% 底池大注下不会开火。Hero Kc4d 是顶对 K 但踢脚只有 4，
+   * 对范围里的 KK/QQ/AK 权益接近 0，实际权益约 11%，远低于抓诈门槛 28.6%
+   * → 弃牌是物理正确结论（旧口径因把「跟注范围」当成「大注下注范围」而虚高到 27.3%）。 */
   const focusScope = await ev(`(() => { const rows=[...document.querySelectorAll('.freq-scope')]; const r=rows[rows.length-1]; return r ? r.textContent.replace(/\\s+/g,' ').trim() : ''; })()`);
-  ok('你的手牌仍以跟注为主（≥80%）', /跟注/.test(focusScope) && /8[0-9]\.[0-9]%|9[0-9]\.[0-9]%/.test(focusScope), focusScope.slice(0, 180));
+  ok('弱牌 K4 面对河牌大注为弃牌为主（权益远低于抓诈门槛）',
+    /弃牌/.test(focusScope) && /9[0-9]\.[0-9]%|10[0-9]\.[0-9]%/.test(focusScope), focusScope.slice(0, 180));
 
   // ⑤ 点击坚果格 → 花色详情
   await ev(`(() => { const c=[...document.querySelectorAll('#heatHero .strat-grid .cell')].find(x=>x.textContent.trim()==='QJs'); if(c){c.click();return true;} return false; })()`);

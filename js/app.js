@@ -1,22 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.39.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.40.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.39.0';
+} from './hand.js?v=1.40.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.39.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.39.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.39.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.39.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.39.0';
-import { rangesForDecision } from './range-by-action.js?v=1.39.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.39.0';
+} from './db.js?v=1.40.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.40.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.40.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.40.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.40.0';
+import { rangesForDecision } from './range-by-action.js?v=1.40.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.40.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -123,7 +123,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.39.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.40.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -737,7 +737,11 @@ function liveWhyHtml(r, req, actsIn = null) {
         lines.push(`手牌级条件 EV：跟注 ${callEv >= 0 ? '+' : ''}${fmt(callEv)} BB，加注最高 ${bestRaise >= 0 ? '+' : ''}${fmt(bestRaise)} BB${verdict}。`);
       }
     }
-    if (cond.impliedBB > 0) lines.push(`隐含赔率：跟注后击中提升牌的后续街收益约 +${cond.impliedBB.toFixed(1)} BB（已计入 call 的 EV）。`);
+    /* V1.40：隐含赔率不再单独叠加进 CALL EV（eqCall 已采样河牌，重复计入会虚高 EV）。
+     * impliedBB 现在只作诊断用：>0 说明「若未来街提升的期望收益」有多大，
+     * 但它已经包含在 eqCall 里，不能再加一次。措辞据此调整，避免误导。 */
+    if (cond.impliedBB > 0) lines.push(`隐含赔率诊断：跟注后击中提升牌的后续街期望收益约 +${cond.impliedBB.toFixed(1)} BB（已包含在下方权益中，未重复计入 EV）。`);
+    else lines.push(`隐含赔率：已计入下方权益（后续街提升的期望收益已含在权益采样里，不重复计入 EV）。`);
   }
   const whyMap = {
     FOLD: '权益或赔率不足，弃牌止损是长期最优',
@@ -1183,7 +1187,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.39.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.40.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -1616,15 +1620,16 @@ function villainRangeListHtml(job, r) {
   const wi = (job && job.req && job.req.rangeWidthInfo) || null;
   const note = (job && job.req && job.req.rangeNote) || '';
   const top = wi && wi.excludedTop && wi.excludedTop.length ? wi.excludedTop : null;
-  const foldSeg = wi && wi.excludedFold && wi.excludedFold.length ? wi.excludedFold : null;
+  const mixSeg = wi && wi.mixedSeg && wi.mixedSeg.length ? wi.mixedSeg : null;
+  const pkey = wi && wi.profileKey ? wi.profileKey : null;
   const pct = combos.length / 1326 * 100;
   return `<div class="rl-box">
     <div class="rl-hd"><b>对手范围（按翻前行动反推）</b>
       <span class="tiny muted">${wi ? `档位 <b>${esc(wi.tier || '—')}</b> · 目标宽度 ${fmt(wi.pct, 1)}%` : '按位置预设'}</span>
       <span class="pill">${combos.length} 组合 · ${fmt(pct, 1)}%</span></div>
     ${note ? `<div class="rl-note">${esc(note)}</div>` : ''}
-    ${top ? `<div class="rl-note rl-top">顶端已剔除（对手未再加注，这些牌不在他范围里）：<b>${esc(top.join(' '))}</b></div>` : ''}
-    ${foldSeg ? `<div class="rl-note rl-top">早期位弃牌段（面对盲注 3bet 直接弃，不进平跟范围）：<b>${esc(foldSeg.join(' '))}</b></div>` : ''}
+    ${top ? `<div class="rl-note rl-top">${pkey ? `本位置对（${esc(pkey)}）中` : ''}顶端已剔除（对手未再加注，这些牌不在他范围里）：<b>${esc(top.join(' '))}</b></div>` : ''}
+    ${mixSeg ? `<div class="rl-note rl-top">混合档（一半跟注一半加注，已按半权重计入范围）：<b>${esc(mixSeg.join(' '))}</b></div>` : ''}
     <div class="rl-chips">${rows.map(x => `<span class="rl-chip">${esc(x.label)}<em>${x.n}</em></span>`).join('')}</div>
     <div class="tiny muted" style="margin-top:6px">数字 = 该类别的花色组合数；按牌力从强到弱排列。这是求解时真正使用的对手范围，下方热力图与结果输出均基于它。</div>
   </div>`;
@@ -2738,9 +2743,9 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.39.0 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.40.0 · 翻前 / 翻后';
   render();
-  // V1.39.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
+  // V1.40.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。
   // 关键：seed 模块 276KB 动态 import 不能阻塞首屏 render —— 否则「新建复盘」向导的初始化
   // 会被推迟到 import 完成，测试/用户在此窗口内的操作会丢失。故放在 render 之后异步执行；

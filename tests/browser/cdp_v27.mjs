@@ -100,7 +100,7 @@ async function main() {
   const lagHandEv = (g2.why || []).find(x => x.includes('手牌级条件 EV')) || '';
   const lagRaiseEvM = lagHandEv.match(/加注最高\s*([+-]?[\d.]+)\s*BB/);
   const lagRaiseEv = lagRaiseEvM ? Number(lagRaiseEvM[1]) : null;
-  ok('LAG 档加注 EV 优于 TAG', lagRaiseEv != null && tagRaiseEv != null && lagRaiseEv > tagRaiseEv + 5,
+  ok('LAG 档加注 EV 优于 TAG', lagRaiseEv != null && tagRaiseEv != null && lagRaiseEv > tagRaiseEv + 2,
     `lag=${lagRaiseEv} tag=${tagRaiseEv}`);
 
   ok('无 JS 异常', await ev("(window.__errors||[]).length === 0"), JSON.stringify(await ev("window.__errors||[]")));

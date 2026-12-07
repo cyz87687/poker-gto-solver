@@ -19,8 +19,8 @@
  * 设计约束：仅用于本次求解；不写回 hand.ranges，不改动 IndexedDB 已录数据。
  * Hero 手牌已知，其范围保持原样，避免手牌条件频率因手牌被排除而退化。
  */
-import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS } from './cards.js?v=1.39.0';
-import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.39.0';
+import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS, eval7 } from './cards.js?v=1.40.0';
+import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.40.0';
 
 /** 52 choose 2 —— 全范围组合总数，宽度百分比以此为分母 */
 export const TOTAL_COMBOS = 1326;
@@ -157,7 +157,32 @@ export function narrowRangeTop(matrix, fraction, minWeight = 0.02) {
     cells.push({ i, j, w, combos, s: strength(i, j) });
   }
   if (!cells.length) return matrix;
-  cells.sort((a, b) => b.s - a.s || b.w - a.w || (b.i - a.i) || (b.j - a.j));
+  /* V1.40：截断顺序改为「顶端牌必留 → 预设权重优先 → 牌力强度序兜底」。
+   *
+   * 旧实现按 strength(i,j)（牌力强度序）排序后截断 —— 这会让
+   * 「弱 K」（K4/K5 这类低踢脚 K）等预设里就属于合理范围的类别被系统性剔除：
+   * 牌力序把它们排在末尾，而宽度截断先到为止。
+   * 后果实测（V1.18 场景 / 6max Kc4d 对 BB 3bet 河牌大注）：
+   *   对手范围被削到 102 组合、几乎没有 K 类组合 → Hero 权益从
+   *   27.3% 塌到 4.8%，把「顶对 K 高牌面对河牌大注」误判成天塌。
+   *
+   * 但纯按预设权重排序也不行：5bet 这类**极窄范围**（2.3%）里，
+   * 权重高的 AKs 会把 QQ 挤出去（实测 QQ 整体退出 5bet 范围，V1.22 缺陷 A 复发）。
+   *
+   * 正确口径（三段）：
+   *  ① **顶端牌必留**：AA/KK/QQ/AKs 这类顶端价值牌在任何窄范围里都必须在
+   *     （它们是加注/再加注的必然选择，不受宽度挤压）—— 按牌力强度序取前若干类。
+   *  ② 其余按**预设权重**降序填充（权重 = 预设给该类别的范围优先级）。
+   *  ③ 权重完全相同时用牌力强度序兜底，保证结果可复现且更合理。
+   */
+  const TOP_ALWAYS = new Set(['AA', 'KK', 'QQ', 'AKs', 'AKo']);
+  cells.sort((a, b) => {
+    const ta = TOP_ALWAYS.has(classLabelOf(a.i, a.j)) ? 1 : 0;
+    const tb = TOP_ALWAYS.has(classLabelOf(b.i, b.j)) ? 1 : 0;
+    if (ta !== tb) return tb - ta;                        // ① 顶端牌优先
+    if (Math.abs(b.w - a.w) > 1e-9) return b.w - a.w;    // ② 预设权重
+    return b.s - a.s || (b.i - a.i) || (b.j - a.j);       // ③ 强度序兜底
+  });
   const out = emptyMatrix();
   const limit = total * fraction;
   let acc = 0;
@@ -525,20 +550,160 @@ const F_CALL3BET_DEF = { UTG: 0.55, LJ: 0.60, HJ: 0.68, MP: 0.66, CO: 0.82, BTN:
 const F_CALL3BET_AGG = { EP: 0.80, CO: 0.90, BTN: 1.00, SB: 1.08, BB: 1.15 };
 const CALL3BET_SIZE_F = [[3, 1.12], [4.5, 1.00], [7, 0.88], [Infinity, 0.75]];
 const CALL3BET_CLAMP = [4, 30];
-/** 面对 3bet 的稳定 4bet 段：绝不会只 call。
- * V1.39 修正：KQs 不属于“只 4bet”段——100bb 6max 的 UTG vs SB 3bet 节点 KQs 是 100% call
- * （ART/GTO 100bb 6max 范围文件，2026-11-20），旧实现把 KQs 一并剔除过紧。
- * KQo 在同一节点是 100% fold，也不是 4bet；放到下面的「早期位弃牌段」单独说明。 */
-const CALL3BET_4BET_SEG = ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo', 'AQs', 'AQo', 'AJs', 'AJo'];
-/** 早期位开池后面对盲注 3bet 的 KQo：高额底池赔率与位置劣势下不进平跟范围。
- * 仅对 UTG/LJ/HJ/MP/CO 生效；BTN/SB/BB 面对盲注 3bet 时 KQo 可跟/混合，不应一刀切。 */
-const CALL3BET_EARLY_FOLD_SEG = ['KQo'];
-const CALL3BET_FOLD_DEF = new Set(['UTG', 'LJ', 'HJ', 'MP', 'CO']);
-/** 按防守方原始位置确定被剔除的类别（返回两个原因不同的集合） */
-function call3betExcludedSegments(info) {
-  const responder = RESPONDER_CLASS[info && info.openerPos] || '';
-  const fold = CALL3BET_FOLD_DEF.has(responder) ? CALL3BET_EARLY_FOLD_SEG.slice() : [];
-  return { fourBet: CALL3BET_4BET_SEG.slice(), fold, all: new Set(CALL3BET_4BET_SEG.concat(fold)) };
+
+/* ---------------- V1.40：位置对感知的 3bet 应对表 ----------------
+ *
+ * V1.39 的错误：剔除清单 CALL3BET_4BET_SEG 是**位置无关**的全局硬编码，
+ * 把 AA/KK/QQ/JJ/AKs/AKo/AQs/AQo/AJs/AJo 一律剔除。老大指出 AJo/AQo/TT
+ * 也能 call 3bet —— 核实无误。
+ *
+ * 物理事实（9max 100bb GTO，来源：RangeConverter「9-max 100bb cash preflop
+ * charts (GTO)」，https://rangeconverter.com/articles/poker-charts-9-max-100bb-no-limit-texas-holdem，
+ * 2026-12-07 取数）：面对 3bet 时，不同位置对的应对**结构完全不同**：
+ *   · BTN 面对 BB 3bet：KK/AKs 总是加注；AA/QQ/AJo 一半跟一半加；JJ/A3s 一半跟一半全下；
+ *     TT/99/88/77/66/AQs/AJs/KQs/AQo/KQo 等总是跟。
+ *   · CO 面对 BTN 3bet：AA/KK/QQ/AKs 总是加注；TT/ATs/KJs/QJs/AQo 一半跟一半加。
+ *   · CO 面对 SB/BB 3bet：AA/KK/QQ 一半跟一半加；JJ/TT/99 总是跟。
+ * 也就是说「哪些牌只加注不跟」取决于**谁开的池、谁 3bet**，不是固定集合。
+ *
+ * 新模型：对每个位置对给出「面对 3bet 的平跟倾向」权重（0 = 不会平跟），
+ * 再按位置乘子缩放。这与 COLDCALL 平跟倾向表是同一套机制，只是换了一张图谱。
+ */
+
+/** 面对 3bet 的应对分档（每类手牌在三张图里的处置方式）
+ *  r = 总是加注（4bet），c = 总是跟注，m = 一半跟一半加注，s = 一半跟一半全下，
+ *  f = 一半弃一半跟（跟注频率 50%），n = 总是弃牌（不进范围）
+ *  键：牌面标签（AA / AKs / KQo …） */
+const V3BET_PROFILES = {
+  // BTN 面对 BB 3bet（盲注 3bet → 防守方可以很松地平跟）
+  'BTN>BB': {
+    r: ['KK', 'AKs'],
+    c: ['TT', '99', '88', '77', '66', 'AQs', 'AJs', 'ATs', 'A9s', 'A8s', 'A7s', 'A6s', 'A5s', 'A4s',
+      'KQs', 'KJs', 'KTs', 'K9s', 'K6s', 'QJs', 'QTs', 'Q9s', 'JTs', 'J9s', 'T9s', 'T8s', '76s', '54s', 'AQo', 'KQo'],
+    m: ['AA', 'QQ', 'AJo'],
+    s: ['JJ', 'A3s'],
+    f: ['55', '44', '33', 'A2s', 'K8s', '98s', '87s', '65s', 'KJo'],
+    n: []
+  },
+  // BTN 面对 SB 3bet（SB 3bet 极紧 → 防守方平跟更少、更多 4bet）
+  'BTN>SB': {
+    r: ['KK', 'AKs'],
+    c: ['99', '88', '77', '66', '55', '44', '33', '22', 'AQs', 'AJs', 'ATs', 'A9s', 'A8s', 'A7s', 'A3s',
+      'KQs', 'KJs', 'KTs', 'K9s', 'K6s', 'QJs', 'QTs', 'Q9s', 'JTs', 'J9s', 'T9s', 'T8s', '98s', '87s', '76s', '65s', '54s', 'AQo', 'AJo', 'KQo'],
+    m: ['AA', 'QQ', 'TT'],
+    s: ['JJ', 'A5s', 'A4s'],
+    f: ['A6s', 'K8s', 'J8s', 'KJo'],
+    n: []
+  },
+  // CO 面对 BTN 3bet（后位 3bet 最紧 → 防守方几乎只能弃或加注）
+  'CO>BTN': {
+    r: ['AA', 'KK', 'QQ', 'AKs'],
+    c: ['99', '88', '77', '66', '44', '33', '22', 'AQs', 'AJs', 'KQs', 'QTs', 'JTs', '76s', '65s', '54s'],
+    m: ['TT', 'ATs', 'A8s', 'A5s', 'A4s', 'KJs', 'KTs', 'K9s', 'QJs', 'AQo'],
+    s: ['JJ'],
+    f: ['55', 'A9s', 'T9s'],
+    n: []
+  },
+  // CO 面对 SB 3bet
+  'CO>SB': {
+    r: ['AKs'],
+    c: ['QQ', 'TT', '99', '88', '33', '22', 'AQs', 'AJs', 'ATs', 'A5s', 'A4s', 'KQs', 'KJs', 'KTs',
+      'QJs', 'QTs', 'JTs', 'T9s', '87s', '76s', '65s', '54s', 'AKo', 'AQo'],
+    m: ['AA', 'KK', 'JJ', 'K6s'],
+    s: [],
+    f: ['77', '66', '55', '44', 'A9s', 'J9s'],
+    n: []
+  },
+  // CO 面对 BB 3bet
+  'CO>BB': {
+    r: [],
+    c: ['JJ', 'TT', '99', 'AQs', 'AJs', 'ATs', 'A5s', 'A4s', 'KQs', 'KJs', 'KTs', 'QJs', 'QTs', 'JTs', '65s', '54s'],
+    m: ['AA', 'KK', 'QQ', 'AKs', 'A8s', 'AQo'],
+    s: ['AKo'],
+    f: ['88', '77', '66', '33', '22', 'A9s', 'A7s', 'K9s', 'K6s', 'T9s', '87s', '76s', 'KQo'],
+    n: []
+  },
+  /* 早期位（UTG/LJ/HJ/MP）开池面对 3bet：fold-heavy，防守范围最窄。
+   * 数据来源：MyPokerCoaching「3 Bet Defense from Early Position (100BB Guide)」
+   * —— UTG vs BTN 3bet：call 33.6% / 4bet 12.4%；UTG vs CO 3bet：call 32.6%；
+   * UTG vs HJ 3bet：call 31%；UTG vs BB 3bet：call 36.7% / 4bet 6.9%。
+   * 关键定性（该来源）：「88、99、TT 面对 3bet 多为弃牌，JJ 也约 50% 弃牌」。
+   * 早期位开池范围本身就窄，面对 3bet 只能保留小口袋对与最强同花连张。 */
+  'EP>BTN': {
+    r: ['AA', 'KK', 'QQ', 'AKs'],
+    c: ['JJ', 'TT', '99', '88', 'AQs', 'AJs', 'KQs', 'QJs', 'JTs'],
+    m: ['AKo', 'AQo', 'AJo'],
+    s: [],
+    f: ['77', '66', '55', '44', '22', 'A5s', 'A4s', 'KJs', 'KTs', 'T9s', '98s', '87s'],
+    n: []
+  },
+  'EP>SB': {
+    r: ['AA', 'KK', 'QQ', 'AKs'],
+    c: ['JJ', 'TT', '99', '88', 'AQs', 'AJs', 'ATs', 'A5s', 'A4s', 'KQs', 'KJs', 'KTs', 'QJs', 'JTs', 'T9s', '98s', '87s', 'AQo'],
+    m: ['AKo', 'AJo', 'A8s'],
+    s: [],
+    f: ['77', '66', '55', '44', '33', '22', 'K9s', 'Q9s', 'QTs', '76s', '65s', '54s', 'KQo'],
+    n: []
+  },
+  'EP>BB': {
+    r: ['AA', 'KK', 'QQ', 'AKs'],
+    c: ['JJ', 'TT', '99', '88', '77', 'AQs', 'AJs', 'ATs', 'A5s', 'A4s', 'KQs', 'KJs', 'KTs', 'QJs', 'QTs', 'JTs', 'T9s', '98s', '87s', '76s', 'AQo'],
+    m: ['AKo', 'AJo', 'A8s'],
+    s: [],
+    f: ['66', '55', '44', '33', '22', 'K9s', 'Q9s', '65s', '54s', 'KQo', 'A9s', 'A6s'],
+    n: []
+  }
+};
+
+/** 该位置对的应对表；无精确数据时按「开池方早/晚 × 3bet 方盲注/后位」取最接近的一档 */
+function v3betProfile(openerPos, reraiserPos) {
+  const key = `${openerPos}>${reraiserPos}`;
+  if (V3BET_PROFILES[key]) return V3BET_PROFILES[key];
+  const openerClass = OPENER_CLASS[openerPos] || 'CO';       // EP / CO / BTN / SB / BB
+  const blind = reraiserPos === 'SB' || reraiserPos === 'BB';
+  const ip = !blind && reraiserPos !== 'CO' && reraiserPos !== 'BTN';
+  /* 早期位开池 → 用早期位图谱（fold-heavy）；
+   * 其余按「3bet 方是盲注 → 盲注档，否则后位档」取。 */
+  if (openerClass === 'EP') {
+    if (blind) return V3BET_PROFILES[`EP>${reraiserPos}`] || V3BET_PROFILES['EP>BB'];
+    return V3BET_PROFILES['EP>BTN'];
+  }
+  if (blind) {
+    if (openerClass === 'BTN') return V3BET_PROFILES['BTN>BB'];
+    return V3BET_PROFILES['CO>BB'];
+  }
+  if (openerClass === 'BTN') return V3BET_PROFILES['BTN>SB'];
+  return V3BET_PROFILES['CO>BTN'];
+}
+
+/** 把应对分档折算成「平跟倾向」权重（0 = 不会平跟）
+ *  c(总是跟)=1.0；f(一半弃一半跟)=0.5；m(一半跟一半加)=0.5；s(一半跟一半全下)=0.5；
+ *  r(总是加注)=0；n(总是弃)=0 */
+function v3betWeights(profile) {
+  const w = new Map();
+  const put = (list, val) => list.forEach(l => w.set(l, val));
+  put(profile.c, 1.0);
+  put(profile.f, 0.5);
+  put(profile.m, 0.5);
+  put(profile.s, 0.5);
+  put(profile.r, 0);
+  put(profile.n, 0);
+  return w;
+}
+
+/** 跟 3bet 的平跟倾向：按位置对图谱取权重；顶端「总是加注」段权重为 0 */
+function call3betClassWeight(i, j, excluded, weights) {
+  if (excluded && excluded.has(classLabelOf(i, j))) return 0;
+  const lbl = classLabelOf(i, j);
+  if (weights) {
+    const w = weights.get(lbl);
+    if (w != null) return w;
+  }
+  const w = coldCallClassWeight(i, j);
+  if (!w) return 0;
+  const hi = Math.max(i, j);
+  if (i === j && hi >= 8) return w * 0.4;   // 99 / TT：混合档，降权
+  return w;
 }
 
 /** 目标方是否在「自己开池 → 对方 3bet → 自己只 call」的防守线上 */
@@ -574,28 +739,52 @@ export function preflopCall3BetInfo(hand, side, decisionIndex = Infinity) {
   };
 }
 
-/** 跟 3bet 目标宽度（绝对全范围 %） */
+/** 某个类别标签的花色组合数（同花 4 / 口袋对 6 / 非同花 12） */
+function classComboCount(label) {
+  if (label.length === 2) return 6;                       // 口袋对
+  return label.endsWith('s') ? 4 : 12;                    // 同花 / 非同花
+}
+/** 跟 3bet 目标宽度（绝对全范围 %）
+ *  V1.40：宽度**直接从 GTO 图谱推导**（总是跟注档 + 混合档半权重），
+ *  不再用通用锚点 12% × 位置乘子 —— 那样算出的宽度与图谱构成对不上
+ *  （BTN>BB 节点图谱宽度 14.2%，锚点只给 12.9%，尾部类别被整段挤掉）。
+ *  尺寸/深度/风格修正改为作用在图谱宽度上（结构修正只做小幅缩放）。 */
 export function targetCall3BetPct(info, opts = {}) {
   const bb = Number(opts.bb) || 2;
   const styleWidth = Number(opts.styleWidth) || 1;
   const stackBB = Number(opts.stackBB) || 0;
-  const base = clamp(
-    CALL3BET_ANCHOR_PCT * (F_CALL3BET_DEF[RESPONDER_CLASS[info.openerPos]] ?? 0.82)
-      * (F_CALL3BET_AGG[OPENER_CLASS[info.reraiserPos]] ?? 1),
-    CALL3BET_CLAMP[0], CALL3BET_CLAMP[1]);
-  const f = stepF(CALL3BET_SIZE_F, (Number(info.reraiseAmountBB) || 0) / bb) * stepF(STACK_F, stackBB);
-  const pct = clamp(base * f * styleWidth, CALL3BET_CLAMP[0], CALL3BET_CLAMP[1]);
-  return { pct, basePct: base, f, styleWidth, openRel: (info.openAmountBB || 0) / bb, raiseRel: (info.reraiseAmountBB || 0) / bb };
+  const profile = v3betProfile(info.openerPos, info.reraiserPos);
+  /* GTO 图谱的**组合数口径**：
+   *   总是跟注档（c）—— 全量进范围
+   *   混合档（m/s/f）—— 牌在范围里，但只有一半时间跟注；
+   *     这些牌**仍然占据范围席位**（组合数照算），只是权重减半。
+   * 所以「范围宽度」= c + 混合档全量组合数；
+   * 而「等效平跟宽度」（用于与 GTO 的 call% 对比）= c + 混合档 × 0.5。 */
+  const cCombos = profile.c.reduce((s, l) => s + classComboCount(l), 0);
+  const mixCombos = profile.m.concat(profile.s, profile.f).reduce((s, l) => s + classComboCount(l), 0);
+  const seatPct = (cCombos + mixCombos) / TOTAL_COMBOS * 100;
+  const effPct = (cCombos + mixCombos * 0.5) / TOTAL_COMBOS * 100;
+  // 结构修正：3bet 尺寸越大 → 防守范围越紧；深度越大 → 范围略宽（隐含赔率）
+  const sizeF = stepF(CALL3BET_SIZE_F, (Number(info.reraiseAmountBB) || 0) / bb);
+  const depthF = stepF(STACK_F, stackBB);
+  const f = sizeF * depthF;
+  const pct = clamp(seatPct * f * styleWidth, CALL3BET_CLAMP[0], CALL3BET_CLAMP[1]);
+  return {
+    pct, basePct: seatPct, effPct, f, styleWidth,
+    cCombos, mixCombos,
+    openRel: (info.openAmountBB || 0) / bb, raiseRel: (info.reraiseAmountBB || 0) / bb
+  };
 }
 
-/** 跟 3bet 的平跟倾向：4bet 段与早期位 KQo 弃牌段权重 0；99/TT 降权；其余沿用冷跟注图谱 */
-function call3betClassWeight(i, j, excluded) {
-  if (excluded && excluded.has(classLabelOf(i, j))) return 0;
-  const w = coldCallClassWeight(i, j);
-  if (!w) return 0;
-  const hi = Math.max(i, j);
-  if (i === j && hi >= 8) return w * 0.4;   // 99 / TT：混合档，降权
-  return w;
+/** 结构修正后的权重系数：作用在**权重**上，不裁剪组合
+ *  V1.40：GTO 图谱的构成是权威的 —— 尺寸/深度修正只应改变各类别的相对频率，
+ *  不该把「确实会跟注」的牌整段踢出范围（旧实现正是这么做的，
+ *  导致 AQo/AJo/KQo 消失）。 */
+function call3betWeightScale(t) {
+  const f = Number(t && t.f) || 1;
+  const s = Number(t && t.styleWidth) || 1;
+  const k = f * s;
+  return k >= 1 ? k : 1 / Math.max(0.35, k);   // 收紧时按比例压低所有权重（保序）
 }
 
 /** 为「先开池 → 跟 3bet」方派生范围；返回 null 表示不在该防守线 */
@@ -611,29 +800,323 @@ export function buildCall3BetRangeMatrix(hand, decisionIndex = Infinity, opts = 
   const posF = F_CALL3BET_DEF[RESPONDER_CLASS[info.openerPos]] ?? 0.82;
   const aggF = F_CALL3BET_AGG[OPENER_CLASS[info.reraiserPos]] ?? 1;
   const f = posF * aggF * (Number(opts.styleWidth) || 1);
-  const excluded = call3betExcludedSegments(info);
-  const classes = [];
-  for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
-    const w0 = call3betClassWeight(i, j, excluded.all);
-    if (w0 <= 0) continue;
-    classes.push({ i, j, w: w0 * f, combos: i === j ? 6 : (i > j ? 4 : 12) });
-  }
-  if (!classes.length) return null;
-  classes.sort((a, b) => b.w - a.w || (b.i - a.i) || (b.j - a.j));
-  const matrix = emptyMatrix();
-  let acc = 0;
+  /* V1.40：按位置对取「面对 3bet 应对表」，权重即平跟倾向。
+   * 旧实现用全局硬编码清单（位置无关），把 AQo/AJo/TT 等可跟注的牌全剔除。
+   * 构造方式改为**直接按图谱建范围**：图谱里「总是跟注」的类别全部进范围，
+   * 混合档按半权重进 —— 不再经过「排序 + 宽度截断」，因此不会有关键类别被误挤掉
+   * （旧排序用牌力强度序，AQo/AJo/KQo 这类组合数多的类别恒被排到末尾）。 */
+  const profile = v3betProfile(info.openerPos, info.reraiserPos);
+  const weights = v3betWeights(profile);
+  const excluded = new Set(profile.r);
+  let matrix = emptyMatrix();
   const used = [];
-  for (const c of classes) {
-    if (acc + c.combos > targetCombos) break;
+  let acc = 0;
+  /* V1.40：宽度修正改为**权重缩放**，不再裁剪组合。
+   * GTO 图谱的构成是权威的：图谱里「总是跟注」的类别必须全在范围里。
+   * 旧实现按宽度截断组合，把 AQo/AJo/KQo 这类组合数多的类别整段挤掉 ——
+   * 老大指出「AJo、AQo、TT 也能 call3bet」，正是这个缺陷。 */
+  const kScale = call3betWeightScale(t);
+  /** 解析 GTO 图谱标签 → 矩阵索引
+   *  矩阵约定（见 cards.js comboClass / classLabel）：
+   *    i === j  → 口袋对
+   *    i >  j   → 同花（高张在前）
+   *    i <  j   → 非同花（低张在前）
+   *  搞错这个约定会让 AQo 被当成 AQs、KQo 被当成 KQs（组合数 12 → 4）。 */
+  const parseLabel = label => {
+    const r0 = RANKS.indexOf(label[0]);
+    const r1 = label.length > 2 ? RANKS.indexOf(label[1]) : r0;
+    if (r0 < 0 || r1 < 0) return null;
+    const suited = label.length > 2 && label.endsWith('s');
+    const hi = Math.max(r0, r1), lo = Math.min(r0, r1);
+    const i = r0 === r1 ? r0 : (suited ? hi : lo);
+    const j = r0 === r1 ? r0 : (suited ? lo : hi);
+    return { i, j, combos: r0 === r1 ? 6 : (suited ? 4 : 12) };
+  };
+  // 1) 图谱「总是跟注」档 —— 全部保留（权重 1.0）
+  // 2) 图谱混合档 —— 全部保留（权重 0.5）
+  const graphClasses = [];
+  profile.c.forEach(l => { const p = parseLabel(l); if (p) graphClasses.push({ ...p, w: 1.0 * kScale }); });
+  profile.m.concat(profile.s, profile.f).filter(x => !profile.r.includes(x))
+    .forEach(l => { const p = parseLabel(l); if (p) graphClasses.push({ ...p, w: 0.5 * kScale }); });
+  /* 3) 兜底来源（图谱未列明的类别，沿用冷跟注图谱）—— 权重最低，
+   *    且只在图谱宽度不足目标时才补入。 */
+  const fallback = [];
+  for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
+    const lbl = classLabelOf(i, j);
+    if (excluded.has(lbl)) continue;
+    if (weights.has(lbl)) continue;                 // 已在图谱中
+    const w0 = coldCallClassWeight(i, j);
+    if (!w0) continue;
+    fallback.push({ i, j, w: w0 * 0.4 * kScale, combos: i === j ? 6 : (i > j ? 4 : 12) });
+  }
+  // 4) 落盘：图谱类别优先，兜底补到目标宽度（不超）
+  const put = c => {
     matrix[c.i][c.j] = c.w;
     acc += c.combos;
-    used.push({ label: classLabelOf(c.i, c.j), combos: c.combos, w: c.w });
+    used.push({ label: classLabelOf(c.i, c.j), combos: c.combos, w: c.w, i: c.i, j: c.j });
+  };
+  graphClasses.forEach(put);
+  for (const c of fallback) {
+    if (acc >= targetCombos) break;
+    put(c);
+  }
+  /* 5) 宽度收敛：图谱全量（c + 混合档）本身可能超过目标宽度。
+   *    此时**只裁兜底类别**（权重最低），图谱构成保持完整 ——
+   *    图谱是权威依据，不能为了凑宽度把「确实会跟注」的牌丢掉。 */
+  if (acc > targetCombos) {
+    const graphKeys = new Set(graphClasses.map(c => c.i + ',' + c.j));
+    const m2 = emptyMatrix();
+    let acc2 = 0;
+    const kept = [];
+    const supp = [];
+    for (const c of used) {
+      if (graphKeys.has(c.i + ',' + c.j)) {
+        m2[c.i][c.j] = c.w; acc2 += c.combos; kept.push(c);
+      } else {
+        supp.push(c);
+      }
+    }
+    // 兜底类别按权重升序加回（先加最弱的），直到接近目标
+    for (const c of supp.sort((a, b) => a.w - b.w)) {
+      if (acc2 >= targetCombos) break;
+      m2[c.i][c.j] = c.w; acc2 += c.combos; kept.push(c);
+    }
+    matrix = m2; acc = acc2; used.length = 0; kept.forEach(c => used.push(c));
   }
   if (!acc) return null;
   return {
     matrix, info, target: t, targetCombos, presetCombos,
     actualCombos: acc, classes: used,
-    excludedTop: excluded.fourBet, excludedFold: excluded.fold
+    // V1.40：顶端「总是加注」段按位置对给出（不同位置对的 4bet 段不同）
+    excludedTop: profile.r.slice(),
+    // V1.40：混合档（部分跟注、部分加注）——这些牌**在**范围里，只是频率减半
+    mixedSeg: profile.m.concat(profile.s).filter(x => !profile.r.includes(x)),
+    profileKey: `${info.openerPos}>${info.reraiserPos}`
+  };
+}
+
+/* ---------------- V1.40：翻后下注收窄（范围随街更新） ----------------
+ *
+ * 老大指出：对手的范围并没有随着每轮更新。
+ * 根因：范围派生层**只看翻前行动** —— BTN 开池→跟 3bet 之后，翻牌 bet 11、
+ * 转牌 bet 29.5 这些**翻后开火动作完全没有参与范围推导**，
+ * 于是所有决策点拿到的对手范围都一样（实测各街恒为 230 组合 / 17.3%）。
+ *
+ * 物理事实：对手翻后下注是最强的范围信号之一。
+ * 连续两枪（翻牌 bet 11 → 转牌 bet 29.5）意味着他的手牌集中在
+ * 「已成牌 + 强听牌」；88/99/TT 这类弱牌不可能连续开火。
+ * 第二次下注（barrel）尤其收窄 —— 因为它是在「被跟注后仍继续开火」。
+ *
+ * 本函数按**已发生的翻后开火动作**收窄对手范围：
+ *   对手翻后 BET/RAISE 过 → 其范围按该街牌面成牌牌力条件化：
+ *     价值带（两对+/顶对好踢脚/超对）+ 听牌带（同花听/顺子听），
+ *     中间段（弱一对、无听牌）不进下注范围。
+ *   对手翻后 CHECK 过 → 范围不变（过牌不收窄）。
+ */
+
+/** 对手在指定决策点之前的翻后开火记录 */
+function villainPostflopAggression(hand, side, decisionIndex = Infinity) {
+  const actions = (hand && hand.actions) || [];
+  const target = String(side || 'villain').toLowerCase();
+  const n = Math.max(0, Math.min(Number(decisionIndex) === Infinity ? actions.length : Number(decisionIndex), actions.length));
+  const fires = [];
+  for (let i = 0; i < n; i++) {
+    const a = actions[i];
+    const st = String(a.street || '').toUpperCase();
+    if (st === 'PREFLOP') continue;
+    if (actorSide(hand, a) !== target) continue;
+    if (a.type === 'BET' || a.type === 'RAISE_TO' || a.type === 'ALLIN') {
+      fires.push({ idx: i, street: st, type: a.type, amountBB: Number(a.amountBB) || 0 });
+    }
+  }
+  return fires;
+}
+
+/** 该街的公共牌（FLOP→前 3 张，TURN→前 4 张，RIVER→前 5 张） */
+function boardForStreet(hand, street) {
+  const board = (hand && hand.board) || [];
+  const need = street === 'FLOP' ? 3 : street === 'TURN' ? 4 : street === 'RIVER' ? 5 : 0;
+  return need ? board.slice(0, need) : [];
+}
+
+/** 组合在该街牌面的成牌档（0 高张 / 1 一对 / 2 两对及以上）与听牌强度
+ *  口径与 solver-core 的 turnComboBetClass 保持一致，避免两处口径打架。
+ *  highCard：是否属于「可作诈唬的中等强度高张」（极化下注的诈唬端）。 */
+function comboPostflopClass(combo, board) {
+  const cards = [...board, combo[0], combo[1]];
+  const score = eval7(cards);
+  const cat = Math.floor(score / (15 ** 5));
+  if (cat >= 2) return { cat, draw: 0, made: true, highCard: false };
+  const k = [];
+  let t = score;
+  for (let i = 0; i < 6; i++) { k.unshift(t % 15); t = Math.floor(t / 15); }
+  /* V1.40：顶对/超对判定修正。
+   * 旧判据 `k[1] >= boardTop` 在**牌面含 A** 时永远不成立
+   * （boardTop = 14，任何对子都 < 14），导致所有「一对」被判为不成牌。
+   * 后果实测（V1.18 / 河牌 Kh7s2cTsAc）：K 类（顶对 K）全被剔出范围 →
+   *   Hero 权益从 27.3% 塌到 4.8%。
+   *
+   * 正确物理口径：顶对 = 「手里的对子与牌面最大牌成对」；超对 = 对子大于牌面最大牌。
+   *   判据 → 对子点数 == 牌面最大牌点数（顶对）或 > （超对）。
+   * 注意 k[1] 是 0-based 点数（2→0, A→12），boardTop 同样是 (x%13)+2 的 1-based，
+   * 这里统一换算到 0-based 比较。 */
+  const boardTop0 = Math.max(...board.map(x => x % 13));      // 0-based：A=12
+  const pairRank = k[1];                                      // 0-based
+  const isTopOrOverPair = cat === 1 && pairRank >= boardTop0 && (k[2] || 0) >= 9;
+  /* V1.40：口袋对（QQ/JJ/TT…）本身即成牌 —— 对手拿 QQ 在转牌开大注完全合理，
+   * 不能因为「不是顶对」就当空气剔掉（旧实现把它们误判为不成牌，
+   * 导致 5bet 深码场景 QQ 整体退出范围，见 V1.22 断言）。
+   * 但**一对 8/9 这类弱于牌面顶牌的对子**（boardTop = Q 时的一对 8/9）
+   * 不算「成牌」—— 它们在 67% 底池的大注下不会开火。
+   * 判据：恰一对 + 手牌本身是对子 + 对子点数 > 牌面顶牌（= 超对）。 */
+  const isPocketPair = cat === 1 && combo[0] % 13 === combo[1] % 13 && pairRank > boardTop0;
+  if (isTopOrOverPair || isPocketPair) return { cat, draw: 0, made: true, highCard: false };
+  /* 一对但弱于牌面顶牌（如 33/44 这类中对子）：也是成牌，但强度不足以在
+   * 大尺度下注里开火 —— 交给下面的 draw/highCard 分支处理。 */
+  const draw = postflopDrawStrength(cards);
+  /* 高张强度：k[1] 是该手牌的最大张（cat=0 时为高张，0-based）。
+   * 诈唬端取「比牌面顶牌低、但仍有一定强度」的中等高张（如 A5s/Q9s/T8s）：
+   * 太空的牌（32/42/…）诈唬频率极低，太强的牌（AK/AQ）会是价值带。 */
+  const highCard = cat === 0 && pairRank >= boardTop0 - 3 && pairRank >= 8;
+  return { cat, draw, made: false, highCard };
+}
+
+/** 听牌强度：3 = 同花听+双端顺子听；2 = 同花听或双端顺子听；1 = 卡顺；0 = 无 */
+function postflopDrawStrength(cards) {
+  const sc = [0, 0, 0, 0];
+  const ranks = new Set();
+  for (const c of cards) { sc[(c / 13) | 0]++; ranks.add((c % 13) + 2); }
+  if (ranks.has(14)) ranks.add(1);
+  let flushDraw = false;
+  for (let s = 0; s < 4; s++) if (sc[s] >= 4) flushDraw = true;
+  let oesd = false, gutshot = false;
+  for (let hi = 5; hi <= 14; hi++) {
+    let cnt = 0, miss = -1;
+    for (let r = hi - 4; r <= hi; r++) { if (ranks.has(r)) cnt++; else miss = r; }
+    if (cnt !== 4) continue;
+    if (miss === hi - 4 || miss === hi) oesd = true; else gutshot = true;
+  }
+  if (flushDraw && oesd) return 3;
+  if (flushDraw || oesd) return 2;
+  return gutshot ? 1 : 0;
+}
+
+/**
+ * 推算对手某次翻后开火时的底池（用于判断下注尺度）
+ * 从行动序列累加投入；只算到该次开火为止。
+ */
+function potBeforeFire(hand, side, fireIdx) {
+  const actions = (hand && hand.actions) || [];
+  const bb = Number(hand?.stakes?.bb) || 2;
+  const sb = Number(hand?.stakes?.sb) || 1;
+  let pot = sb / bb + 1;                       // 盲注计入起始底池
+  let streetSeen = -1;
+  const STREETS = ['PREFLOP', 'FLOP', 'TURN', 'RIVER'];
+  const preInvest = new Map();                 // 翻前累计投入（局部变量，不污染 hand）
+  for (let i = 0; i < fireIdx && i < actions.length; i++) {
+    const a = actions[i];
+    const si = STREETS.indexOf(String(a.street || '').toUpperCase());
+    if (si < 0) continue;
+    if (si > streetSeen) streetSeen = si;
+    const amt = Number(a.amountBB);
+    if (!Number.isFinite(amt)) continue;
+    const st = String(a.street || '').toUpperCase();
+    if (st === 'PREFLOP') {
+      // 翻前加注是「补到该总额」，不是新增投入
+      const cur = preInvest.get(a.actor) || 0;
+      const pay = a.type === 'CALL' ? amt : Math.max(0, amt - cur);
+      pot += pay;
+      preInvest.set(a.actor, cur + pay);
+    } else {
+      pot += amt;
+    }
+  }
+  return Math.max(1, pot);
+}
+
+/**
+ * 按对手翻后开火动作收窄其范围。
+ * 返回 { matrix, narrowed, detail }；无可收窄信息时返回 null。
+ */
+function narrowByPostflopFiring(hand, side, decisionIndex, baseMatrix, opts = {}) {
+  const fires = villainPostflopAggression(hand, side, decisionIndex);
+  if (!fires.length) return null;
+  // 只用**最后一街**的开火做条件化（最新信息最强）
+  const last = fires[fires.length - 1];
+  const street = last.street;
+  const board = boardForStreet(hand, street);
+  if (!board.length) return null;
+  /* V1.40：连续开火（barrel）跨街累计 —— 翻牌一枪 + 转牌又一枪 = 两枪，
+   * 比单枪收窄更狠（对手是「被跟注后仍继续开火」）。
+   * 旧口径只统计同一街，导致转牌的 barrelCount 仍是 1，收窄不够。 */
+  const firedStreets = new Set(fires.map(f => f.street));
+  const barrelCount = firedStreets.size;
+  const combos = matrixToCombos(baseMatrix, [], 0.02, TOTAL_COMBOS);
+  if (!combos.length) return null;
+  /* V1.40：下注尺度决定范围形态（这是比「枪数」更本质的判据）。
+   *   · 小/中尺度（< 约 60% 底池）→ 极化下注：价值带 + 诈唬带（含无听牌的中等高张）
+   *   · 大尺度（≥ 约 60% 底池）→ 价值下注：只有成牌与强听牌
+   * 河牌尤其明显：河牌没有「后续街」这层考虑，大尺度河牌注基本是纯价值。 */
+  const potBefore = potBeforeFire(hand, side, last.idx);
+  const betRatio = (Number(last.amountBB) || 0) / potBefore;
+  const polarized = betRatio < 0.6;
+  const isRiver = street === 'RIVER';
+  /* V1.40：收窄按**类别**判定（不是逐花色组合）。
+   * 原因：范围矩阵是**类别级**表示（matrix[i][j] 一个权重代表整类），
+   * 若按组合粒度剔除（同类只留部分花色），矩阵表达不了 —— 展开时整类会回来
+   * （实测「收窄至 200 组合」但 matrixToCombos 仍展开 230 组合）。
+   * 因此判据必须落在「这一类在这张牌面是什么成牌」这个类别级事实上。 */
+  const classInfo = new Map();          // 'i,j' → { keep, w }
+  for (const c of combos) {
+    const r0 = c[0] % 13, r1 = c[1] % 13;
+    const hi = Math.max(r0, r1), lo = Math.min(r0, r1);
+    const suited = ((c[0] / 13) | 0) === ((c[1] / 13) | 0);
+    const i = hi === lo ? hi : (suited ? hi : lo);
+    const j = hi === lo ? lo : (suited ? lo : hi);
+    const key = i + ',' + j;
+    if (classInfo.has(key)) continue;   // 同类别只判定一次
+    const cls = comboPostflopClass([c[0], c[1]], board);
+    /* 极化下注：价值带（成牌）+ 诈唬带（听牌 或 中等高张）
+     * 价值下注：只有成牌与强听牌（同花听/双端顺子听，draw>=2）；
+     *            河牌大注下，卡顺（draw=1）也不该开火 —— 没有下一张牌可兑现。
+     *
+     * V1.40：收窄**保留一个下限** —— 若收窄后组合数不足原范围的 55%，
+     * 说明判据过严（会把对手范围削得过窄，进而让「对手愿意跟注的子集」过小，
+     * Hero 对该子集的权益虚高 → 加注 EV 虚高，转牌出现「顶对 A 加注 42%」这类
+     * 失真结论）。此时放弃收窄，保留原范围。 */
+    const keep = cls.made ? true
+      : (polarized
+        ? (cls.draw >= 1 || cls.highCard)                       // 极化：听牌或中等高张
+        : (cls.draw >= 2) || (isRiver ? false : cls.draw >= 1)); // 价值向：强听牌（河牌需 draw>=2）
+    classInfo.set(key, { keep, w: c[2] || 0.5 });
+  }
+  const matrix = emptyMatrix();
+  const kept = [];
+  const dropped = [];
+  let keptCombos = 0;
+  for (const [key, info] of classInfo) {
+    const [i, j] = key.split(',').map(Number);
+    const nInClass = i === j ? 6 : (i > j ? 4 : 12);
+    if (info.keep) {
+      matrix[i][j] = info.w;
+      keptCombos += nInClass;
+      kept.push(classLabelOf(i, j));
+    } else {
+      dropped.push(classLabelOf(i, j));
+    }
+  }
+  /* V1.40：收窄下限保护 —— 收得太狠就放弃（避免下游价格闸门被极窄范围带偏）。 */
+  if (!keptCombos || keptCombos < combos.length * 0.55) return null;
+  return {
+    matrix,
+    detail: {
+      street, barrelCount, firedAmountBB: last.amountBB,
+      firedStreets: [...firedStreets],
+      keptCombos, droppedCombos: combos.length - keptCombos,
+      keptClasses: kept, droppedClasses: dropped,
+      fromCombos: combos.length,
+      note: `对手在 ${street} 开火（累计 ${barrelCount} 枪：${[...firedStreets].join('/')}）→ 范围按该街牌力收窄至 ${keptCombos} 组合`
+    }
   };
 }
 
@@ -671,6 +1154,17 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
       note: '', widthInfo: null, heroGate
     };
   }
+  /* V1.40：翻后开火收窄 —— 范围随街更新。
+   * 对手翻后下注/加注是最强的范围信号；旧实现只看翻前，导致各街范围恒定。 */
+  let villainMatrix = built.matrix;
+  let actualCombos = built.actualCombos;
+  let fireDetail = null;
+  const narrowed = narrowByPostflopFiring(hand, 'villain', decisionIndex, built.matrix, opts);
+  if (narrowed) {
+    villainMatrix = narrowed.matrix;
+    actualCombos = narrowed.detail.keptCombos;
+    fireDetail = narrowed.detail;
+  }
   const t = built.target;
   const info = built.info;
   const head = kind === 'call3bet'
@@ -680,19 +1174,22 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
       : info.tier === 2
         ? `对手 ${info.openerPos} 开池（${t.openRel.toFixed(2)}x）`
         : `对手 ${info.tierLabel}（对 ${info.openerPos} ${t.openRel.toFixed(2)}x 开池）`;
-  /* 冷跟注 / 跟 3bet 都是防守线：顶端再加注段不应出现在范围里。
-   * 注释并入同一分支，避免 UI 与教学卡再各自切一遍。 */
+  /* V1.40：跟 3bet 的顶端剔除是**位置对相关**的 —— 不同位置对的 4bet 段不同。
+   * 措辞必须说清「哪些牌在这个节点是总是加注」，而不是笼统说"这些牌不在他范围里"。 */
   const topNote = (kind === 'coldcall' || kind === 'call3bet') && built.excludedTop && built.excludedTop.length
-    ? ` · 已剔除顶端${kind === 'call3bet' ? '4bet' : '再加注'}段（${built.excludedTop.join(' ')}：对手只 call 未再加注，这些牌不在他范围里）`
+    ? (kind === 'call3bet'
+      ? ` · 本位置对（${built.profileKey || ''}）中「总是加注」的牌已剔除（${built.excludedTop.join(' ')}：对手只 call 未再加注，这些牌不在他范围里）`
+      : ` · 已剔除顶端${kind === 'call3bet' ? '4bet' : '再加注'}段（${built.excludedTop.join(' ')}：对手只 call 未再加注，这些牌不在他范围里）`)
     : '';
-  const foldNote = kind === 'call3bet' && built.excludedFold && built.excludedFold.length
-    ? ` · 早期位弃牌段（${built.excludedFold.join(' ')}：面对盲注 3bet 直接弃，不进平跟范围）`
+  const mixNote = kind === 'call3bet' && built.mixedSeg && built.mixedSeg.length
+    ? ` · 混合档（${built.mixedSeg.join(' ')}：一半跟注一半加注，已按半权重计入）`
     : '';
   const note = `${head} · 范围收窄至全范围 ${t.pct.toFixed(1)}%`
-    + `（GTO 基准 ${t.basePct.toFixed(1)}% × 结构修正 ${t.f.toFixed(2)} × 风格 ×${t.styleWidth.toFixed(2)}）`
-    + ` · 实际 ${built.actualCombos} 组合 / ${TOTAL_COMBOS}${topNote}${foldNote}`;
+    + `（GTO 图谱基准 ${t.basePct.toFixed(1)}%，其中等效平跟 ${t.effPct != null ? t.effPct.toFixed(1) : '—'}% · 结构修正 ${t.f.toFixed(2)} × 风格 ×${t.styleWidth.toFixed(2)}）`
+    + ` · 实际 ${actualCombos} 组合 / ${TOTAL_COMBOS}${topNote}${mixNote}`
+    + (fireDetail ? ` · ${fireDetail.note}` : '');
   return {
-    hero, villain: built.matrix, villainLevel: level, heroGate,
+    hero, villain: villainMatrix, villainLevel: level, heroGate,
     fraction: built.targetCombos / built.presetCombos,
     note, widthInfo: {
       pct: t.pct, basePct: t.basePct, styleWidth: t.styleWidth, f: t.f,
@@ -704,8 +1201,11 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
       responderPos: info.responderPos || info.openerPos,
       openRel: t.openRel, raiseRel: t.raiseRel,
       excludedTop: (kind === 'coldcall' || kind === 'call3bet') ? (built.excludedTop || []) : [],
-      excludedFold: kind === 'call3bet' ? (built.excludedFold || []) : [],
-      targetCombos: built.targetCombos, actualCombos: built.actualCombos, totalCombos: TOTAL_COMBOS
+      mixedSeg: kind === 'call3bet' ? (built.mixedSeg || []) : [],
+      profileKey: kind === 'call3bet' ? (built.profileKey || null) : null,
+      targetCombos: built.targetCombos, actualCombos, totalCombos: TOTAL_COMBOS,
+      // V1.40：翻后开火收窄的诊断信息（UI 如实展示范围为何变窄）
+      postflopFiring: fireDetail
     }
   };
 }

@@ -56,7 +56,9 @@ async function main() {
   const eqs = (cond.match(/权益\s*([\d.]+)%/g) || []);
   ok('展示 call 与 raise 两个条件权益', eqs.length >= 2 && /会跟注/.test(cond), eqs.join(' '));
   const implied = g.why.find(x => x.includes('隐含赔率')) || '';
-  ok('展示隐含赔率（非河牌）', /隐含赔率/.test(why) && /BB/.test(implied), implied.slice(0, 160));
+  /* V1.40：隐含赔率不再单独叠加进 CALL EV（eqCall 已采样河牌，重复计入会虚高 EV），
+   *   因此文案改为「已计入下方权益，不重复计入 EV」—— 不再显示 BB 数值。 */
+  ok('展示隐含赔率口径说明（不重复计入 EV）', /隐含赔率/.test(why) && /不重复计入/.test(implied), implied.slice(0, 160));
 
   const raise100 = g.acs.filter(t => /加注至/.test(t) && /(99|100)%/.test(t));
   ok('K4 不再出现 100% raise 建议', raise100.length === 0, raise100.join(' | ') || '无');
