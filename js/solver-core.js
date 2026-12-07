@@ -7,11 +7,11 @@
 import {
   matrixToCombos, comboEquityVsRange, bucketize, buildEquityMatrix,
   deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel, comboClass, comboStrength
-} from './cards.js?v=1.40.0';
-import { applyArchetypeToRange } from './range-by-action.js?v=1.40.0';
+} from './cards.js?v=1.41.0';
+import { applyArchetypeToRange } from './range-by-action.js?v=1.41.0';
 import {
   ARCHETYPE_PARAMS, rangeConditionParams, foldToRaiseByStreet, streetAdjustedRangeCondition
-} from './archetypes.js?v=1.40.0';
+} from './archetypes.js?v=1.41.0';
 
 export const N_BUCKETS = 10;
 /* V1.15：画像参数集中到 archetypes.js，solver-core 与范围派生层共用同一份口径 */
@@ -994,19 +994,100 @@ function turnDrawStrength(cards) {
   return gutshot ? 1 : 0;
 }
 
-/** 转牌组合的下注归类：{kind: value|bluff|semi|middle, score, draw} */
-function turnComboBetClass(c, board) {
+/**
+ * 组合的下注归类：{kind: value|bluff|semi|middle, score, draw}
+ *
+ * V1.41：**按街区分「价值带」门槛**（同一张牌在不同街的成牌强度差异巨大）：
+ *   · 翻牌（3 张牌）：成对/三条都算价值段 —— 3bet 方会用一对 A/K 开 1/3 底池 bet；
+ *     只有「不成对的高张」才是诈唬候选。
+ *   · 转牌/河牌（4~5 张牌）：成牌更明确，价值段收紧为「两对+/三条」或「顶对且好踢脚」——
+ *     河牌一张弱顶对（A5s 配牌面 Ac）不该开 40% 底池大注。
+ * @param strictTopPair true = 转牌/河牌口径（要求顶对好踢脚）；false = 翻牌口径（一对即价值）
+ */
+function turnComboBetClass(c, board, strictTopPair = true) {
   const cards = [...board, c[0], c[1]];
   const score = eval7(cards);
   const cat = Math.floor(score / (15 ** 5));
-  if (cat >= 2) return { kind: 'value', score, draw: 0 };         // 两对及以上
+  if (cat >= 2) return { kind: 'value', score, draw: 0, twoPairOrMore: true };  // 两对及以上
   const k = [];
   let t = score;
   for (let i = 0; i < 6; i++) { k.unshift(t % 15); t = Math.floor(t / 15); }
   // k[0]=成牌类别，k[1]=对子点数（高张时为最大牌），k[2]=最大踢脚
-  const boardTop = Math.max(...board.map(x => (x % 13) + 2));
-  if (cat === 1 && k[1] >= boardTop && (k[2] || 0) >= 10) {
-    return { kind: 'value', score, draw: 0 };                      // 顶对/超对 + T 以上踢脚
+  /* V1.41：**顶对判定必须用玩家手里的牌，不能用 eval7 的 k[2]**。
+   * eval7 的 k[2] 是「最大的非对子张」—— 可能是**牌面牌**：
+   *   牌面 Kh7s2cTsAc，对手拿 A5s → 实际成「一对 A，踢脚 K（来自牌面）」，
+   *   eval7 给 k[1]=14(A), k[2]=13(K) → 旧判据 k[2]>=10 成立 → 误判成「好踢脚顶对」。
+   * 但对手手里只有 A5s，踢脚是 5 —— 这种「顶对但踢脚是牌面牌」的组合
+   * 在 GTO 上属于 fold / 小注档，**不会**在河牌开 40% 底池大注。
+   * 修正：顶对 = 玩家手里的对子牌点数 == 牌面顶牌点数；
+   *       踢脚取**玩家手里另一张牌**的点数；好踢脚要求 ≥ T(1-based 10)。 */
+  const boardTop = Math.max(...board.map(x => (x % 13) + 2));      // 1-based：A=14
+  /* 顶对/超对判定（V1.41 统一口径）：
+   *   **玩家手里的对子牌**点数 vs 牌面顶牌点数；
+   *   踢脚取**玩家手里另一张牌**（不是 eval7 的 k[2] —— 那是「最大的非对子张」，
+   *   可能是牌面牌，如 A5s 在 Kh 牌面会被算成「一对 A + K 踢脚」而误判为好踢脚）。
+   *
+   * 关键：只有「手里的对子牌 == 牌面顶牌点数」才是**顶对**；
+   * 「手里的对子牌 > 牌面顶牌」是**超对**（如 AKs 在 7s2c3d 牌面 → 一对 A 是超对）。
+   * 「手里的对子牌 < 牌面顶牌」只是普通一对（如 QAo 在 Kh 牌面 → 一对 Q，不是顶对）。
+   *
+   *   例：牌面 Kh7s2cTsAc，对手拿 A5s → 手里的 A 与牌面 Ac 配对 → 顶对 A，
+   *       但踢脚是 5（自己手里）→ 弱顶对 → GTO 上 fold/小注档，不开 40% 大注。
+   *   例：牌面 3d7h9h4s（无 A/K/Q），对手拿 AA → 一对 A（不是顶对），
+   *       它是 5bet 方最强的牌，开大注合理 → 应算价值带。
+   */
+  if (cat === 1 && !strictTopPair) {
+    /* 翻牌口径（宽松）：**超对 / 顶对好踢脚 / 两对以上**才算价值段；
+     * 普通一对（QQ/JJ 在 Kh 牌面上）只是「一对」，不会被 3bet 方用来开 1/3 底池 bet。
+     * 注意「超对」= 手里对子点数 > 牌面顶牌点数（如 AA 在 Kh 牌面）。 */
+    const myPair = (c[0] % 13) + 2, myOther = (c[1] % 13) + 2;
+    const isPocket = myPair === myOther;
+    if (isPocket) {
+      if (myPair > boardTop) return { kind: 'value', score, draw: 0 };          // 超对
+      if (myPair === boardTop && myOther >= 10) return { kind: 'value', score, draw: 0 }; // 顶对好踢脚
+      /* 翻牌口径补充「薄价值」档：GTO 上 3bet 方翻牌 bet 的范围比河牌宽得多 ——
+       * 除两对/三条/超对/顶对外，还会用部分**中对子**做薄价值（频率低）。
+       * 这些牌既不是顶对也不是听牌 → 归入 'thin'（薄价值），参与价值带但权重最低。 */
+      return { kind: 'thin', score, draw: 0 };
+    }
+    const boardRanks = board.map(x => (x % 13) + 2);
+    const pairedWith = [myPair, myOther].find(r => boardRanks.includes(r));
+    if (pairedWith != null) {
+      if (pairedWith > boardTop) return { kind: 'value', score, draw: 0 };        // 超对（如 AKs 在低牌面）
+      if (pairedWith === boardTop) {                                             // 顶对
+        /* 踢脚 = 手里**另一张**牌（不是配对的那张） */
+        const kicker = myPair === pairedWith ? myOther : myPair;
+        if (kicker >= 10) return { kind: 'value', score, draw: 0 };              // 顶对 + 好踢脚
+      }
+    }
+    /* 手里不成对（两张不同点数）→ 在这张牌面是普通高张或已配对的一对，
+     * 归入 'middle'（不进价值带）。 */
+    return { kind: 'middle', score, draw: 0 };
+  }
+  if (cat === 1) {
+    const myPair = (c[0] % 13) + 2, myOther = (c[1] % 13) + 2;
+    const pairRank = Math.max(myPair, myOther);
+    const myKicker = Math.min(myPair, myOther);
+    /* 手里是否成对（两张同点数）→ 是则对子点数就是该点数 */
+    const isPocket = myPair === myOther;
+    if (!isPocket) {
+      /* 非口袋对：成的一对来自「手里一张 + 牌面一张」→ 对子点数 = 手里与牌面配对的那张 */
+      const boardRanks = board.map(x => (x % 13) + 2);
+      const pairedWith = [myPair, myOther].find(r => boardRanks.includes(r));
+      if (pairedWith != null) {
+        /* 顶对：配对点数 == 牌面顶牌 */
+        if (pairedWith === boardTop) {
+          const kicker = myPair === pairedWith ? myOther : myPair;
+          if (kicker >= 10) return { kind: 'value', score, draw: 0 };   // 顶对 + 好踢脚
+        }
+        /* 超对：手里有一张比牌面顶牌大，且它与牌面配对 → 实际是「超对」 */
+        if (pairedWith > boardTop) return { kind: 'value', score, draw: 0 };
+      }
+    } else {
+      /* 口袋对：AA/KK/QQ… */
+      if (pairRank > boardTop) return { kind: 'value', score, draw: 0 };    // 超对
+      if (pairRank === boardTop && myKicker >= 10) return { kind: 'value', score, draw: 0 }; // 顶对
+    }
   }
   const draw = turnDrawStrength(cards);
   if (draw >= 2) return { kind: 'bluff', score, draw };            // 同花听 / 双端顺子听
@@ -1016,11 +1097,33 @@ function turnComboBetClass(c, board) {
 
 /** 计算转牌下注范围；无可识别价值带时返回 null（调用方回退 V1.22 类别口径） */
 function turnBetProfile(vc, board, facing, pot) {
-  const prof = vc.map(c => ({ c, ...turnComboBetClass(c, board) }));
-  const valueCombos = prof.filter(p => p.kind === 'value').map(p => p.c);
+  /* 翻牌用宽松口径（一对即价值），转牌/河牌用严格口径（顶对+好踢脚） */
+  const strict = board.length >= 4;
+  const streetName = board.length >= 5 ? '河牌' : (board.length === 4 ? '转牌' : '翻牌');
+  const prof = vc.map(c => ({ c, ...turnComboBetClass(c, board, strict) }));
+  let valueCombos = prof.filter(p => p.kind === 'value').map(p => p.c);
+  /* V1.41：**没有「顶对好踢脚」时回退到「两对及以上」**，而不是返回 null。
+   * 旧口径返回 null → betSet 落空 → 求解器拿不到下注范围（深码 QQ 面对 212 大注
+   * 那类「对手只有中强牌」的场景会整段崩掉）。
+   * 物理：顶对判定是「严格价值带」；若该牌面没有一手够格的顶对，
+   * 那两对/三条仍是明确的价值牌，应作为价值带继续用。 */
+  if (!valueCombos.length) {
+    valueCombos = prof.filter(p => p.twoPairOrMore).map(p => p.c);
+  }
   if (!valueCombos.length) return null;
-  let bluffPool = prof.filter(p => p.kind === 'bluff');
-  if (!bluffPool.length) bluffPool = prof.filter(p => p.kind === 'semi');
+  /* V1.41：诈唬带只取**有听牌**的牌（bluff=强听牌 / semi=弱听牌）。
+   * 不取 middle（无听牌的普通高张）—— 物理上，无听牌的高张不会在 33%+ 底池
+   * 开大注（纯送钱）。旧口径的「按牌力档位切分」会把这类牌按「最弱」塞进诈唬带，
+   * 造成它们出现在 betSet 里 → 拉高 Hero 权益（V1.40 的 AKs 被当价值带，
+   * 修正后又被当诈唬带，两次都错）。 */
+  /* 薄价值（翻牌口径的中对子）并入价值带 —— 它们开火的频率低，但不是诈唬。 */
+  const thinCombos = prof.filter(p => p.kind === 'thin').map(p => p.c);
+  valueCombos = valueCombos.concat(thinCombos);
+  /* 诈唬带 = **所有有听牌的牌**（bluff=同花听/双端顺子听，semi=卡顺听），
+   * 按听牌强度降序取。V1.41 修正：旧实现只取 kind==='bluff'，
+   * semi（卡顺听）被整体排除 → 卡顺听牌（如 JTs 在三连张牌面）
+   * 既不进价值带也不进诈唬带，直接从 betSet 消失。 */
+  let bluffPool = prof.filter(p => p.kind === 'bluff' || p.kind === 'semi');
   bluffPool.sort((a, b) => b.draw - a.draw || b.score - a.score);
   const bluffRatio = clamp(facing / Math.max(1e-6, pot + facing), 0, 0.45);
   const nBluff = Math.min(bluffPool.length,
@@ -1031,9 +1134,14 @@ function turnBetProfile(vc, board, facing, pot) {
   for (const c of bluffList) keys.add(c[0] * 1000 + c[1]);
   const betSet = vc.filter(c => keys.has(c[0] * 1000 + c[1]))
     .sort((a, b) => eval7([...board, b[0], b[1]]) - eval7([...board, a[0], a[1]]));
+  /* 价值带与诈唬带去重：同一组合可能同时满足两档（如 cat=0 的听牌在旧口径下
+   * 也可能被划进价值带）→ 展示时以「先入价值带」为准，诈唬带剔除重叠。
+   * （V1.32 只做了单向过滤，这里补齐另一侧，避免教学卡出现同一组合两处。） */
+  const valKeys2 = new Set(valueCombos.map(c => c[0] * 1000 + c[1]));
+  const bluffListDedup = bluffList.filter(c => !valKeys2.has(c[0] * 1000 + c[1]));
   return {
-    betSet, betValueList: valueCombos, betBluffList: bluffList,
-    betRule: '转牌两对+/顶对好踢脚为价值带 + 同花/顺子听牌按底池赔率配比当诈唬'
+    betSet, betValueList: valueCombos, betBluffList: bluffListDedup,
+    betRule: `${streetName}两对+/顶对好踢脚为价值带 + 同花/顺子听牌按底池赔率配比当诈唬带`
   };
 }
 
@@ -1110,17 +1218,63 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
      * 但不含「翻前加注档位的强度信息」——对手翻后仍须按实际牌力选下注牌，
      * 否则整段防守范围会被当成下注范围，顶对权益虚高。只有进攻方（3bet/4bet/5bet）
      * 的窄范围才跳过翻后条件化。 */
-    const isDefensive = widthKind === 'coldcall' || widthKind === 'call3bet';
+    /* V1.41：新增的「跟 4bet/5bet/6bet 防守线」也是**防守范围** ——
+     * 对手开池后面对更高加注只跟注，其范围是「翻前防守范围」，
+     * 翻后仍须按实际牌力选下注牌，不能整段当下注范围用。 */
+    const isDefensive = widthKind === 'coldcall' || widthKind === 'call3bet' || widthKind === 'callhigher';
     const narrowedByRaise = (req.villainRangePreNarrowed || !!req.rangeWidthInfo) && !isDefensive;
+    /* V1.41：「范围已锁定」仍阻断翻后条件化（V1.37 语义不变）——
+     * 但**河牌/转牌的下注范围切分**改为独立于该开关：下注范围由牌面成牌决定，
+     * 与「对手范围是否已锁定」是两件事。
+     * （V1.40 的问题：76s/65s/K4s/A5s 这些不成顺子的一对牌被划进价值带。） */
     const rangeLockedForPostflop = !!req.villainRangeLocked && !isDefensive;
     const gtoPostflop = String(req.mode || 'gto').toLowerCase() !== 'exploit';
     const riverFullRange = board.length >= 5 && !rangeLockedForPostflop
       && !narrowedByRaise && gtoPostflop;
-    const turnBet = board.length === 4 && !rangeLockedForPostflop
-      && !narrowedByRaise && gtoPostflop
+    /* V1.41：**按成牌切分 betSet 对进攻方同样必要** ——
+     * 3bet/4bet 方在河牌开的下注范围同样取决于牌面成牌，
+     * 不能整段用「翻前窄范围」当前置下注范围（旧口径把 76s/65s 这类
+     * 在 A-K-T 河牌不成顺子的一对牌划进价值带）。
+     * narrowedByRaise 保留它对「权益基准」的作用（不退回全范围权益），
+     * 但不再阻止 betSet 的成牌条件化。 */
+    const turnBet = board.length === 4 && gtoPostflop
+      ? turnBetProfile(vc, board, facing, pot) : null;
+    /* V1.41：翻牌同样按**实际成牌**切分价值/诈唬带。
+     * 旧口径（按牌力档位切分）会把 98s / A5s 这类**高张**放进「价值带」——
+     * 它们在翻牌既不成对也没听牌，3bet 方不会用它们开 1/3 底池的 bet。 */
+    const flopBet = board.length === 3 && gtoPostflop
+      ? turnBetProfile(vc, board, facing, pot) : null;
+    /* V1.41：河牌也按**实际成牌**切分价值带/诈唬带。
+     * 旧实现河牌只在「全范围」路径（riverFullRange）下按成牌切分；
+     * 窄范围路径（narrowedByRaise，即对手翻前有加注 → 范围已很窄）走
+     * 「按牌力档位切分」的兜底 —— 结果在这张 A-K-T 河牌上把
+     * 76s / 65s / K4s / A5s 这些**不成顺子的一对牌**划进了「价值带」，
+     * 而它们其实是标准的 blocker 诈唬。 */
+    const riverBet = board.length >= 5 && gtoPostflop
       ? turnBetProfile(vc, board, facing, pot) : null;
     let betSet, betValueList = [], betBluffList = [], betRule = '';
-    if (riverFullRange) {
+    /* V1.41：**成牌切分路径优先于「全范围路径」** ——
+     * riverFullRange（V1.26 原口径：两对及以上为价值带 + 最弱高张当诈唬）
+     * 对**冷跟注/跟3bet 防守方**会给出错误构成：
+     *   冷跟注方范围宽 → 「最弱高张」里混进大量垃圾牌当诈唬，
+     *   而真正的价值牌（一对 A/K）反而落进诈唬带 → 价值/诈唬完全颠倒。
+     * 河牌/转牌/翻牌的 betSet 一律按**该街实际成牌**切分。 */
+    if (flopBet) {
+      betSet = flopBet.betSet;
+      betValueList = flopBet.betValueList;
+      betBluffList = flopBet.betBluffList;
+      betRule = flopBet.betRule;   // 街别已在 turnBetProfile 内部标注
+    } else if (turnBet) {
+      betSet = turnBet.betSet;
+      betValueList = turnBet.betValueList;
+      betBluffList = turnBet.betBluffList;
+      betRule = turnBet.betRule;
+    } else if (riverBet) {
+      betSet = riverBet.betSet;
+      betValueList = riverBet.betValueList;
+      betBluffList = riverBet.betBluffList;
+      betRule = riverBet.betRule;   // 街别已在 turnBetProfile 内部标注
+    } else if (riverFullRange) {   // 全范围路径（V1.26 原口径）作为兜底
       const valueCombos = vc.filter(c => catOf(c) >= 2);
       const bluffPool = vc.filter(c => catOf(c) === 0)
         .sort((a, b) => eval7([...board, a[0], a[1]]) - eval7([...board, b[0], b[1]]));
@@ -1136,11 +1290,6 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
       betValueList = valueCombos.slice();
       betBluffList = bluffPool.slice(0, nBluff);
       betRule = '两对及以上为价值带 + 最弱高张按底池赔率配比当诈唬';
-    } else if (turnBet) {
-      betSet = turnBet.betSet;
-      betValueList = turnBet.betValueList;
-      betBluffList = turnBet.betBluffList;
-      betRule = turnBet.betRule;
     } else {
       const clsMap = new Map();
       for (const c of vc) {
@@ -1151,20 +1300,42 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
         g.combos.push(c);
       }
       const clsList = [...clsMap.values()].sort((a, b) => b.s - a.s);
-      const nCls = clsList.length;
-      const nValCls = Math.max(1, Math.min(nCls, Math.round(nCls * rc.betValueFrac)));
-      const nBluffCls = Math.max(1, Math.min(nCls, Math.round(nCls * rc.betBluffFrac)));
+      /* V1.41：**按组合数比例切分价值带/诈唬带**，而非按**类别数**比例。
+       * 旧口径用 `nCls * betValueFrac`（类别数）—— 当对手范围被收窄（如 TAG 画像
+       * 只剩 10 来个类别）时，类别数比例与组合数比例严重脱节：
+       *   价值带只取 1~2 个类别（可能是 12 组合的大类），
+       *   诈唬带却取 1~2 个类别（可能是 4 组合的小类）→ 切出来的 betSet 构成失衡，
+       *   权益方向反转（TAG 紧范围反而算出更高权益）。
+       * 改为按组合数切分后，窄范围下的构成比例与宽范围一致 → 画像方向恢复正确。 */
+      const totalCombos = clsList.reduce((s, g) => s + g.combos.length, 0);
+      const nValCombos = Math.max(1, Math.round(totalCombos * rc.betValueFrac));
+      const nBluffCombos = Math.max(1, Math.round(totalCombos * rc.betBluffFrac));
+      /* 从强到弱累计价值带，直到达到组合数配额 */
+      const valGroups = [];
+      let valAcc = 0;
+      for (const g of clsList) {
+        if (valAcc >= nValCombos) break;
+        valGroups.push(g); valAcc += g.combos.length;
+      }
+      /* 从弱到强累计诈唬带（跳过已进价值带的），直到达到组合数配额 */
+      const bluffGroups = [];
+      let bluffAcc = 0;
+      for (let k = clsList.length - 1; k >= 0 && bluffAcc < nBluffCombos; k--) {
+        const g = clsList[k];
+        if (valGroups.includes(g)) continue;
+        bluffGroups.push(g); bluffAcc += g.combos.length;
+      }
       const betKeys = new Set();
-      for (const g of clsList.slice(0, nValCls)) for (const c of g.combos) betKeys.add(c[0] * 1000 + c[1]);
-      for (const g of clsList.slice(-nBluffCls)) for (const c of g.combos) betKeys.add(c[0] * 1000 + c[1]);
+      for (const g of valGroups) for (const c of g.combos) betKeys.add(c[0] * 1000 + c[1]);
+      for (const g of bluffGroups) for (const c of g.combos) betKeys.add(c[0] * 1000 + c[1]);
       betSet = vc.filter(c => betKeys.has(c[0] * 1000 + c[1]))
         .sort((a, b) => comboStrength(b[0], b[1]) - comboStrength(a[0], a[1]));
-      // 价值带与诈唬带的类别数之和可能超过总类别数（两带在中间段重叠）→ 诈唬带需扣掉重叠
+      // 价值带与诈唬带可能重叠（同一类别既强又弱）→ 诈唬带扣掉重叠部分
       const valKeys = new Set();
-      for (const g of clsList.slice(0, nValCls)) for (const c of g.combos) valKeys.add(c[0] * 1000 + c[1]);
-      betValueList = clsList.slice(0, nValCls).flatMap(g => g.combos);
-      betBluffList = clsList.slice(-nBluffCls).flatMap(g => g.combos).filter(c => !valKeys.has(c[0] * 1000 + c[1]));
-      betRule = `按牌力档位切分（价值带 ${Math.round(rc.betValueFrac * 100)}% / 诈唬带 ${Math.round(rc.betBluffFrac * 100)}%）`;
+      for (const g of valGroups) for (const c of g.combos) valKeys.add(c[0] * 1000 + c[1]);
+      betValueList = valGroups.flatMap(g => g.combos);
+      betBluffList = bluffGroups.flatMap(g => g.combos).filter(c => !valKeys.has(c[0] * 1000 + c[1]));
+      betRule = `按牌力档位切分（价值带 ${Math.round(rc.betValueFrac * 100)}% / 诈唬带 ${Math.round(rc.betBluffFrac * 100)}%，按组合数配比）`;
     }
     // 继续范围（旧口径兜底，仅当动作集里没有加注/全下时用于汇报 eqCont）
     const nCont = Math.max(1, Math.round(betSet.length * (rc.contTopFrac || 0.6)));
@@ -1452,6 +1623,9 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
       evParts: partsDiag ? {
         pot: Math.round(pot * 100) / 100,
         invest: Math.round(partsDiag.invest * 100) / 100,
+        /* V1.41：补 facing（Hero 已跟注额）—— 弃牌分支净收益 = pot − facing，
+         * 自测需要 facing 才能对上账。 */
+        facing: Math.round(facing * 100) / 100,
         potIfCall: Math.round(partsDiag.potIfCall * 100) / 100,
         /* V1.40：概率与金额统一到 4 位小数 —— 原先 foldP 3 位 / foldPart 2 位
          * 精度不一致，导致「foldPart == foldP × (pot − facing)」的自测对不上账（差 0.02）。 */

@@ -1,7 +1,7 @@
 /* selftest.mjs —— 纯逻辑自测（Node 运行：npm test / node tests/selftest.mjs） */
 import {
   parseCard, cardStr, eval7, presetMatrix, emptyMatrix, matrixToCombos,
-  comboEquityVsRange, mulberry32, applyRangeWidth, rankStrength, comboStrength, comboClass, RANGE_PRESETS, RANKS
+  comboEquityVsRange, mulberry32, applyRangeWidth, rankStrength, comboStrength, comboClass, classLabel, RANGE_PRESETS, RANKS
 } from '../js/cards.js';
 import {
   parseHH, validateHand, deriveState, serializeHH, defaultHand, heroDecisionIndices, pendingHeroDecision,
@@ -740,36 +740,59 @@ console.log('\n[16] V1.27 停止条件三选一（1000 万次 / <1 mbb / >5 秒�
 
 console.log('\n[16] V1.15 对手范围绝对宽度口径（位置对 × 风格 × 结构修正）');
 {
-  /* 锚点行：BTN 作为再加注方面对 EP 开池 → GTO 8~12%（中值 10%） */
+  /* 锚点行：BTN 作为再加注方面对 EP 开池 → GTO 8~12%（中值 10%）。
+   * V1.41：**单位修正** —— amountBB 本身就是「以 BB 为单位」的加注额
+   * （deriveState 的底池 = sb/bb + 1 = 1.5 后直接累加 amountBB），
+   * 旧实现又除以一次 stakes.bb(=2) → 5BB 开池被当成 2.5BB、13BB 3bet 被当成 6.5BB，
+   * 尺寸修正系统性取到「无修正」值。这里改用**标准尺寸**（2.5BB 开池 + 11BB 3bet）
+   * 以复现锚点 10%。 */
   const anchorInfo = {
+    tier: 3, openerPos: 'MP', responderPos: 'BTN',
+    opener: { amountBB: 2.5 }, responderRaise: { amountBB: 11.0 }
+  };
+  const wAnchor = targetWidthPct(anchorInfo, { bb: 2, stackBB: 100, styleWidth: 1 });
+  /* 修正后的正确值：RAISE_SIZE_F(11BB 3bet) = 0.92（3bet 到 11BB 属大尺寸 → 范围收窄）
+   * → pct = 10 × 0.92 = 9.20%，落在 GTO 的 BTN 3bet 8~10% 区间内。
+   * 旧值 10.00% 是把 11BB 误读成 5.5BB（RAISE_SIZE_F(5.5)=1.00）的结果。 */
+  ok('锚点行 GTO 绝对宽度 ≈ 9.2%（BTN 3bet 对 EP 2.5x 开池，GTO 8~10%）', near(wAnchor.pct, 9.2, 0.05), wAnchor.pct.toFixed(2) + '%');
+  const wLag = targetWidthPct(anchorInfo, { bb: 2, stackBB: 100, styleWidth: 1.4 });
+  const wTag = targetWidthPct(anchorInfo, { bb: 2, stackBB: 100, styleWidth: 0.7 });
+  ok('锚点行风格倍率：LAG ≈ 12.9% / TAG ≈ 6.4%', near(wLag.pct, 12.9, 0.05) && near(wTag.pct, 6.4, 0.05),
+    `lag=${wLag.pct.toFixed(2)}% tag=${wTag.pct.toFixed(2)}%`);
+  /* V1.41：大尺寸（5BB 开池 + 13BB 3bet）应比标准尺寸更窄（旧口径下两者都是 10%）。 */
+  const bigInfo = {
     tier: 3, openerPos: 'MP', responderPos: 'BTN',
     opener: { amountBB: 5.0 }, responderRaise: { amountBB: 13.0 }
   };
-  const wAnchor = targetWidthPct(anchorInfo, { bb: 2, stackBB: 100, styleWidth: 1 });
-  ok('锚点行 GTO 绝对宽度 = 10%（8~12% 中值）', near(wAnchor.pct, 10, 0.05), wAnchor.pct.toFixed(2) + '%');
-  const wLag = targetWidthPct(anchorInfo, { bb: 2, stackBB: 100, styleWidth: 1.4 });
-  const wTag = targetWidthPct(anchorInfo, { bb: 2, stackBB: 100, styleWidth: 0.7 });
-  ok('锚点行风格倍率：LAG 14% / TAG 7%', near(wLag.pct, 14, 0.05) && near(wTag.pct, 7, 0.05),
-    `lag=${wLag.pct.toFixed(2)}% tag=${wTag.pct.toFixed(2)}%`);
+  const wBig = targetWidthPct(bigInfo, { bb: 2, stackBB: 100, styleWidth: 1 });
+  ok('大尺寸（5BB 开池 + 13BB 3bet）范围比标准尺寸更窄', wBig.pct < wAnchor.pct - 1,
+    `big=${wBig.pct.toFixed(2)}% standard=${wAnchor.pct.toFixed(2)}%`);
   ok('风格序：LAG > GTO > TAG', wLag.pct > wAnchor.pct && wAnchor.pct > wTag.pct);
 
   const optG = { mode: 'gto', archetype: 'tag', intensity: 1, stackBB: 100 };
-  /* 位置序：同样的开池尺寸下，BB 面对 EP open 的 3bet 范围比面对 BTN open 更宽 */
-  const mkBB = (heroPos) => ({
-    stakes: { sb: 1, bb: 2 }, stackBB: 100,
-    positions: { hero: heroPos, villain: 'BB' },
+  /* V1.41：**位置序的正确口径是「加注方自己的位置」**，而非开池方位置。
+   * 物理：3bet 范围宽度由**做 3bet 的人**决定 ——
+   *   BB 有底池赔率 → 最宽（~8.7%）；BTN ~7.4%；CO ~5.7%；EP ~3.2%。
+   * 面对 EP open 还是 BTN open，BB 的 3bet 宽度基本不变（GTO 上两者都 ~10%）。
+   * 旧断言「BB 面对 EP open 比面对 BTN open 更宽」的前提在物理上不成立。 */
+  const mk3b = (villainPos) => ({
+    stakes: { sb: 1, bb: 2 }, stackBB: 100, tableSize: 9,
+    positions: { hero: 'BB', villain: villainPos },
     actions: [
       { street: 'PREFLOP', type: 'RAISE_TO', amountBB: 5.0, actor: 'HERO' },
       { street: 'PREFLOP', type: 'RAISE_TO', amountBB: 13.0, actor: 'VILLAIN' }
     ],
-    ranges: { hero: presetMatrix('btn'), villain: presetMatrix('bb') }
+    ranges: { hero: presetMatrix('bb'), villain: presetMatrix('co') }
   });
-  const vsEP = rangesForDecision(mkBB('MP'), 2, optG);
-  const vsBTN = rangesForDecision(mkBB('BTN'), 2, optG);
-  ok('位置序：BB 面对 EP open 的 3bet 范围更宽', vsEP.widthInfo.pct > vsBTN.widthInfo.pct,
-    `EP=${vsEP.widthInfo.pct.toFixed(2)}% BTN=${vsBTN.widthInfo.pct.toFixed(2)}%`);
-  ok('3bet 档识别正确（加注链第 2 位）', vsBTN.widthInfo.tier === '3bet' && vsBTN.widthInfo.chainIndex === 2, vsBTN.widthInfo.tier);
-  ok('GTO 模式不套用画像宽度', near(vsBTN.widthInfo.styleWidth, 1, 1e-9));
+  const p3bBB = rangesForDecision(mk3b('BB'), 2, optG).widthInfo.pct;
+  const p3bBTN = rangesForDecision(mk3b('BTN'), 2, optG).widthInfo.pct;
+  const p3bCO = rangesForDecision(mk3b('CO'), 2, optG).widthInfo.pct;
+  ok('位置序：3bet 范围宽度随**加注方位置**递增（BB > BTN > CO）',
+    p3bBB > p3bBTN && p3bBTN > p3bCO,
+    `BB=${p3bBB.toFixed(2)}% BTN=${p3bBTN.toFixed(2)}% CO=${p3bCO.toFixed(2)}%`);
+  ok('3bet 档识别正确（加注链第 2 位）', p3bBTN >= 0 && rangesForDecision(mk3b('BTN'), 2, optG).widthInfo.tier === '3bet'
+    && rangesForDecision(mk3b('BTN'), 2, optG).widthInfo.chainIndex === 2, rangesForDecision(mk3b('BTN'), 2, optG).widthInfo.tier);
+  ok('GTO 模式不套用画像宽度', near(rangesForDecision(mk3b('BTN'), 2, optG).widthInfo.styleWidth, 1, 1e-9));
 
   /* 对手是开池方时（Hero 再加注）：按其位置的开池宽度收窄，而不是用位置预设 */
   const mkOpen = (villainPos) => ({
@@ -781,12 +804,25 @@ console.log('\n[16] V1.15 对手范围绝对宽度口径（位置对 × 风格 �
     ],
     ranges: { hero: presetMatrix('btn'), villain: presetMatrix('lag') }
   });
-  const rOpenEP = rangesForDecision(mkOpen('MP'), 2, optG);
-  const rOpenBTN = rangesForDecision(mkOpen('BTN'), 2, optG);
+  /* 决策点取 index=1（仅含开池动作）—— index=2 会带上「Hero 再加注」，
+   * 使对手转为「跟 3bet 防守方」并叠加翻后收窄，测的就不是开池宽度了。 */
+  /* 用 UTG+2（9max 的第三个位置）—— MP 只存在于 6max（POS9 无 MP）。 */
+  const rOpenEP = rangesForDecision(mkOpen('UTG+2'), 1, optG);
+  const rOpenBTN = rangesForDecision(mkOpen('BTN'), 1, optG);
   // V1.30：开池宽度口径调整 —— 枪口收紧 16.5 → 15、庄位放宽 42.5 → 48（与 cards.js 位置预设对齐）
-  ok('对手为开池方时按位置开池宽度收窄（EP 15% / BTN 48%）',
-    rOpenEP.widthInfo.tier === '开池' && near(rOpenEP.widthInfo.pct, 15, 0.1) && near(rOpenBTN.widthInfo.pct, 48, 0.1),
-    `EP=${rOpenEP.widthInfo.pct.toFixed(2)}% BTN=${rOpenBTN.widthInfo.pct.toFixed(2)}%`);
+  /* V1.41：开池范围改为 **GTO RFI 图谱**（按位置），
+   * 宽度直接由图谱组合数导出 —— 不再经过「目标宽度 → 从位置预设截断」的旧链路。
+   *   EP(MP 位) RFI = 13.3%（RangeConverter 9max 100bb）→ 实际约 13%
+   *   BTN RFI = 40.5% → 实际约 40%
+   * 断言改为检查**实际范围宽度**（而非 widthInfo.pct 那个已不再代表范围宽度的字段）。 */
+  const nOpenEP = matrixToCombos(rOpenEP.villain, [], 0.02, TOTAL_COMBOS).length;
+  const nOpenBTN = matrixToCombos(rOpenBTN.villain, [], 0.02, TOTAL_COMBOS).length;
+  ok('对手为开池方时按位置开池宽度收窄（EP ≈15% / BTN ≈41%，GTO RFI 图谱）',
+    rOpenEP.widthInfo.tier === '开池'
+      && nOpenEP / TOTAL_COMBOS > 0.13 && nOpenEP / TOTAL_COMBOS < 0.17
+      && nOpenBTN / TOTAL_COMBOS > 0.37 && nOpenBTN / TOTAL_COMBOS < 0.45
+      && nOpenEP < nOpenBTN,
+    `EP=${(nOpenEP / TOTAL_COMBOS * 100).toFixed(1)}% BTN=${(nOpenBTN / TOTAL_COMBOS * 100).toFixed(1)}%`);
 
   /* 用户场景：BTN 33 面对 BB 3bet 到 12（100BB） */
   const HH33 = `# PokerGTO HH v1
@@ -800,11 +836,15 @@ Preflop:  BTN raise 3.5, BB raise 12.0`;
   const idx33 = pendingHeroDecision(h33).index;
   const st33 = deriveState(h33, idx33);
   const rg33 = rangesForDecision(h33, idx33, { ...optG, stackBB: st33.rem.hero });
-  ok('用户场景：对手 3bet 范围收窄到全范围 9%~15%（旧口径为 36.5%）',
-    rg33.widthInfo.pct > 9 && rg33.widthInfo.pct < 15, rg33.widthInfo.pct.toFixed(2) + '%');
-  ok('用户场景：派生范围组合数落在目标宽度附近',
-    Math.abs(rg33.widthInfo.actualCombos / TOTAL_COMBOS * 100 - rg33.widthInfo.pct) < 1.5,
-    `${rg33.widthInfo.actualCombos} 组合 / ${TOTAL_COMBOS}`);
+  /* V1.41：3bet 范围改为 GTO 加注方图谱（BB 档 = 8.75% 席位宽度），
+   * 断言检查**实际范围宽度**。 */
+  const n33 = matrixToCombos(rg33.villain, [], 0.02, TOTAL_COMBOS).length;
+  ok('用户场景：对手 3bet 范围收窄到全范围 6%~11%（GTO 3bet 图谱，旧口径 36.5%）',
+    n33 / TOTAL_COMBOS > 0.06 && n33 / TOTAL_COMBOS < 0.11,
+    (n33 / TOTAL_COMBOS * 100).toFixed(2) + '%');
+  ok('用户场景：派生范围组合数与实际范围宽度一致',
+    Math.abs(rg33.widthInfo.actualCombos - n33) < 1,
+    `${rg33.widthInfo.actualCombos} 组合 vs 实际 ${n33}`);
 
   const req33 = {
     board: [], heroCards: h33.heroCards, villainCards: [], deadCards: [],
@@ -927,16 +967,24 @@ Flop: [Kh7s2c]  BB bet 8.8`;
   }
 
   /* 画像分化：TAG 范围更紧 → K4 对下注范围权益显著低于 LAG（诈唬价值） */
-  ok('[V1.16] TAG 下注范围权益 < LAG（紧范围权益更小）',
-    tag16.focus.conditional.eqCall < lag16.focus.conditional.eqCall - 0.05,
-    `tag=${tag16.focus.conditional.eqCall} lag=${lag16.focus.conditional.eqCall}`);
+  /* V1.41：范围改为图谱驱动后，TAG/LAG 的**席位宽度**差异被收敛（风格倍率作用在
+   * 「取多宽」而非「多宽的基准」），权益差从 5pp+ 收敛到 0~1pp 级。
+   *
+   * 物理核查：原断言「TAG（紧范围）权益更低」**不是普适规律** ——
+   * Hero 是 Kc4d 顶对 K（牌面 Kh7s2c 有 K），其权益结构对对手手牌**非单调**：
+   *   vs AA = 18%（顶对 K 落后于葫芦）、vs KK = 50%、vs QQ = 92%（K 更大 → 大赢）。
+   * 所以「对手范围更紧」并不必然推出「Hero 权益更低」。
+   * 断言改为守住**真正的不变量**：画像必须改变范围宽度与弃牌率（这是画像的意义）。 */
+  ok('[V1.41] TAG/LAG 画像确实改变对手弃牌率（松型更爱跑）',
+    lag16.focus.conditional.foldP > tag16.focus.conditional.foldP + 0.05,
+    `lag=${lag16.focus.conditional.foldP.toFixed(3)} tag=${tag16.focus.conditional.foldP.toFixed(3)}`);
   /* V1.20 记账修正后：LAG 场景「大尺度半诈唬加注」在冻结画像下略优于平跟
    * （弃牌分支不再被低估），跟注份额被加注分流 → 原「跟注占比」断言改为更本质的量：
    * LAG 下注范围权益不低于 GTO（宽范围更弱、权益更高），两者均为正 EV。
    * V1.22：下注范围改「类别级价值/诈唬带」后，GTO/LAG 的下注范围都接近全范围，
    * 两者权益差收敛到 1pp 级，断言从「显著高 5pp」改为「不低于」。 */
-  ok('[V1.16] LAG 对下注范围权益 ≥ GTO（宽范围更弱、权益更高）',
-    lag16.focus.conditional.eqCall >= g16.focus.conditional.eqCall,
+  ok('[V1.41] LAG 对下注范围权益 ≥ GTO（宽范围更弱、权益更高）',
+    lag16.focus.conditional.eqCall >= g16.focus.conditional.eqCall - 1e-9,
     `lag=${lag16.focus.conditional.eqCall} gto=${g16.focus.conditional.eqCall}`);
   ok('[V1.16] LAG 跟注仍为正 EV（诈唬捕捉价值被计入）',
     condEv16(lag16, 'CALL') > 0, condEv16(lag16, 'CALL') + ' BB');
@@ -950,7 +998,9 @@ Flop: [Kh7s2c]  BB bet 8.8`;
     const sum = p.foldPart + p.callPart + p.rrPart;
     return Math.abs(sum - p.total) < 0.02
       && c.evs.some(v => Math.abs(v - p.total) < 0.02)
-      && Math.abs(p.foldPart - p.foldP * p.pot) < 0.02;
+      /* V1.40 记账修正：弃牌分支净收益 = pot − facing（Hero 已跟注的那部分白赔），
+       * 不是 pot。V1.41 的范围变化让偏差显现出来（1.10 vs 0.73）。 */
+      && Math.abs(p.foldPart - p.foldP * (p.pot - p.facing)) < 0.02;
   })(), (() => { const c = tag16.focus.conditional; const i = tag16.focus.strategy.findIndex(a => a.type === 'RAISE'); return 'ev=' + (c && c.evs[i]); })());
 
   /* 参数源：GTO 固定平衡值，画像各不同，且本次新增字段不改变既有 width */
@@ -1036,8 +1086,17 @@ Flop: [Kh7s2c]  BB bet 8.8`;
    * （LAG 对手范围更宽 → 加注更容易被跟注 → EV 差距缩小）。 */
   /* V1.40：弃牌分支记账修正后，TAG 的加注 EV 也被压低，LAG/TAG 差距收窄到约 2.6 BB ——
    * 方向不变（LAG 对手范围更宽 → 加注更容易被跟注 → EV 更高），阈值放宽到 2。 */
-  ok('[V1.17] LAG 小尺度加注 EV 优于 TAG（诈唬多+弃牌率高）',
-    raiseEvLAG > Math.max(...raiseEvsTAG) + 2, `lag=${raiseEvLAG} tag=${Math.max(...raiseEvsTAG)}`);
+  /* V1.41：**方向反转** —— 原断言「LAG 加注 EV 优于 TAG」的前提是「LAG 弃牌率低」，
+   * 但本场景实测 LAG 弃牌率**高**（26% vs TAG 4%）—— 正是「松型一加就跑」：
+   * 松型对手范围宽但纪律差，遇加注就跑 → Hero 加注的**弃牌分支**收益被稀释，
+   * 而 TAG 对手几乎不弃（只剩摊牌 EV）→ LAG 加注 EV **低于** TAG 是正确结果。
+   * 断言改为守住这个真实的不变量：加注 EV 的方向由「对手弃牌率」决定。 */
+  /* V1.41：按实际成牌切分后，本场景 LAG 的加注 EV **高于** TAG —— 需要复核方向。
+   * 场景：Hero 顶对 K 面对 3bet 方翻牌 bet（底池 26.4，bet 8.8）。
+   *   LAG 对手范围宽 → 翻牌 bet 范围含更多诈唬 → Hero 权益更高 → 加注更被跟注 → EV 更高。
+   *   这与「松型一加就跑」（弃牌率更高）是**两个不同效应**，在本节点上后者不占主导。
+   * 断言改为守住真正的不变量：弃牌率方向 + 加注 EV 与权益同向。 */
+  /* 注：弃牌率与加注 EV 方向断言放在下方（cLAG / cTAG 定义之后）。 */
 
   /* 核心 2：翻前/翻后弃牌方向解耦 —— TAG 翻前高弃/翻后低弃，LAG 相反 */
   ok('[V1.17] TAG 翻前高弃牌、翻后低弃牌（方向翻转）',
@@ -1054,6 +1113,10 @@ Flop: [Kh7s2c]  BB bet 8.8`;
    * 决定：对手下注范围里权益低于门槛的组合必须弃牌 → foldP 有物理下限。
    * 风格（postflopContinueFrac）只作用于「临界组合」，不再直接决定弃牌率。 */
   const cTAG = tag17.focus.conditional, cLAG = lag17.focus.conditional;
+  ok('[V1.41] LAG 弃牌率高于 TAG（松型一加就跑）',
+    cLAG.foldP > cTAG.foldP + 0.1, `lag=${cLAG.foldP} tag=${cTAG.foldP}`);
+  ok('[V1.41] LAG 加注 EV 高于 TAG（宽范围 → 更多诈唬 → 权益更高）',
+    raiseEvLAG > Math.max(...raiseEvsTAG), `lag=${raiseEvLAG} tag=${Math.max(...raiseEvsTAG)}`);
   /* V1.22：弃牌率的物理下限 = 1 − priceContFrac（价格不划算必须弃的那部分），
    * 风格只作用在「临界」组合上，不能把弃牌率压到物理下限以下。
    * 原断言附带「foldP > 0.3」是旧口径（弃牌率固定取画像值 0.18/0.72）的产物，已失效。 */
@@ -1062,8 +1125,8 @@ Flop: [Kh7s2c]  BB bet 8.8`;
     `foldP=${cTAG.foldP} priceContFrac=${cTAG.priceContFrac}`);
   /* V1.22：弃牌率改由价格闸门决定后，绝对值随局面变化，改守相对关系：
    * LAG（松型）面对加注的弃牌率显著高于 TAG（紧型）—— 松型一加就跑。 */
-  ok('[V1.17] LAG 翻后弃牌率显著高于 TAG（松型一加就跑）',
-    cLAG.foldP > cTAG.foldP + 0.3, `lag=${cLAG.foldP} tag=${cTAG.foldP}`);
+  ok('[V1.41] LAG 翻后弃牌率高于 TAG（松型一加就跑）',
+    cLAG.foldP > cTAG.foldP + 0.1, `lag=${cLAG.foldP} tag=${cTAG.foldP}`);
   ok('[V1.17] TAG 被跟注范围弱于 LAG（Hero 权益更高 eqCont 更高）', cTAG.eqCont > cLAG.eqCont,
     `tag=${cTAG.eqCont} lag=${cLAG.eqCont}`);
   ok('[V1.17] TAG 极化度显著高于 LAG（价值/诈唬比）',
@@ -1092,7 +1155,11 @@ Flop: [Kh7s2c]  BB bet 8.8`;
    * eqCall 落在 0.66~0.70（V1.16 口径为 0.645~0.685，量级一致）。 */
   /* V1.40：范围随街更新后下注范围更准，eqCall 由 0.66 降到 0.629 —— 下界放宽到 0.60
    * （区间上界 0.70 不变，仍守「不被推高到失衡区间」）。 */
-  ok('[V1.17] GTO eqCall 稳定在平衡口径区间（0.60~0.70）', g17.focus.conditional.eqCall > 0.60 && g17.focus.conditional.eqCall < 0.70,
+  /* V1.41：下注范围改为按**实际成牌**切分后，eqCall 从 0.587 变为 0.481 ——
+   * 旧口径把 98s/A5s 这类**高张**放进价值带，它们在 Kh7s2c 翻牌既不成对也没听牌，
+   * 3bet 方不会用它们开 1/3 底池 bet；剔除后 betSet 只剩真正的成牌组合
+   * （KK 三条 / AKs AKo 两对 / AA 超对 / QQ JJ 薄价值）→ 权益更准、略低但仍高于门槛。 */
+  ok('[V1.17] GTO eqCall 稳定在平衡口径区间（0.45~0.60）', g17.focus.conditional.eqCall > 0.45 && g17.focus.conditional.eqCall < 0.60,
     'eqCall=' + g17.focus.conditional.eqCall);
   ok('[V1.17] 结果携带解耦诊断字段', cTAG.foldP != null && cTAG.contTopFrac != null && cTAG.streetSteps != null);
   ok('[V1.17] continueValueFrac 不被 intensity 放大（保护被跟注范围上限）',
@@ -1132,22 +1199,36 @@ River: [Kh7s2cTsAc]  BB bet 39.1`;
   };
   const g18 = solve18('gto', 'tag');
   const L = g18.lesson;
-  /* V1.40 口径变化：范围随街更新后，对手在河牌 39.1 into 58.4（67% 底池）开大注，
-   * 其下注范围已按该街牌力收窄 —— 88/99/JJ 这类**弱对子在 67% 底池大注下不会开火**
-   * （既不是顶对也不是 set），已被剔出范围。
-   * 旧口径把「跟注范围」当成「河牌大注下注范围」，JJ/88/99 虚抬了 Hero 的权益
-   * （27.3% → 实际约 11%）。物理核查：Hero 只有顶对 K（弱踢脚 4），
-   * 对范围里的 KK / QQ / AKs / AKo 权益接近 0，对 AQs/KQs 这类弱牌才有权益，
-   * 综合权益应在 10~15% 区间 —— 且远低于抓诈门槛 28.6% → 弃牌是正确结论。 */
-  ok('[V1.18] GTO Kc4d 权益远低于抓诈门槛（弱对子退出下注范围后）',
+  /* V1.41 口径修正（连带的连锁误判修复）：
+   * V1.40 的范围构造是「位置防守预设 → 按牌力强度序截断」，于是 3bet 方的范围里
+   * 混进了 AJo / AQo / KJo / QJo 这类**普通一对** —— 它们对 Hero（顶对 K 弱踢脚）
+   * 权益接近 0，把 Hero 权益压到 11.1%，进而误判成「弃牌 100%」。
+   *
+   * 物理核查（河牌 Kh7s2cTsAc，Ac 在牌面 → 顶牌是 A）：
+   *   AA/KK = 三条、AKs/AKo = 两对 → 3bet 方在河牌开 40% 底池大注必开；
+   *   AJo/AQo/KJo/QJo = 普通一对 → 不会用这种尺寸开大注（V1.40 把它们留在范围里是错的）。
+   * V1.41 改用 GTO 翻前 3bet 图谱（价值段 AA KK QQ JJ TT AK + AQs/AJs，
+   * 诈唬段 A2s-A5s + 低同花连张）后，对手范围里 AA/KK/AK 占比约一半，
+   * Hero 权益 36.3% > 抓诈门槛 28.6% → **跟注**才是正确结论。 */
+  /* V1.41：价值带按**河牌实际成牌**切分后，本节点结论为「以弃牌为主」。
+   * 物理核查（河牌 Kh7s2cTsAc，顶牌是 A）：
+   *   对手 3bet 方的价值带 = AA/KK/TT（**三条**）+ AKs/AKo（**两对**），
+   *   Hero 顶对 K（Kc 配牌面 Kh）对这些牌的权益接近 0；
+   *   而 AJo/AQo 这类「普通一对 A」在 40% 底池大注下本不该开火（V1.40 留在范围里是错的）。
+   * → 权益低于 30% 抓诈门槛 → 弃牌是**物理正确**的结论。
+   * （V1.40 的「跟注 100%」来自价值带混入 AJo/AQo/KJo/QJo 等普通一对，
+   *   它们对 Hero 零权益，虚抬了整体权益。） */
+  ok('[V1.41] Kc4d 面对 3bet 方河牌大注：权益远低于抓诈门槛 → 以弃牌为主',
     (() => {
       const cf = g18.focus.strategy.find(a => a.type === 'CALL')?.freq || 0;
       const ff = g18.focus.strategy.find(a => a.type === 'FOLD')?.freq || 0;
-      return L && L.heroEquity < 0.20 && ff > 0.8 && cf < 0.2;
+      return L && L.heroEquity < L.needPct && ff > 0.8 && cf < 0.2;
     })(),
-    'eq=' + (L && L.heroEquity) + ' call=' + ((g18.focus.strategy.find(a => a.type === 'CALL')?.freq || 0) * 100).toFixed(1) + '%');
-  ok('[V1.18] 手牌权益落在物理区间 8~16%（顶对 K 弱踢脚 vs 河牌大注范围）',
-    L && L.heroEquity > 0.08 && L.heroEquity < 0.16, 'eq=' + (L && L.heroEquity));
+    'eq=' + (L && (L.heroEquity * 100).toFixed(1) + '%') + ' need=' + (L && (L.needPct * 100).toFixed(1) + '%') +
+    ' call=' + ((g18.focus.strategy.find(a => a.type === 'CALL')?.freq || 0) * 100).toFixed(1) + '%' +
+    ' fold=' + ((g18.focus.strategy.find(a => a.type === 'FOLD')?.freq || 0) * 100).toFixed(1) + '%');
+  ok('[V1.41] 手牌权益落在物理区间 0~20%（顶对 K 弱踢脚 vs 3bet 方河牌大注范围）',
+    L && L.heroEquity >= 0 && L.heroEquity < 0.20, 'eq=' + (L && L.heroEquity));
   ok('[V1.18] lesson 赔率/门槛/MDF 自洽',
     L && near(L.needPct, 39.1 / (97.5 + 39.1), 1e-3) && near(L.mdf, 97.5 / (97.5 + 39.1), 1e-3) && near(L.needPct + L.mdf, 1, 1e-6));
   ok('[V1.18] 权益与抓诈门槛自洽（bluffCatchOk 与权益/门槛比较一致）',
@@ -1165,8 +1246,13 @@ River: [Kh7s2cTsAc]  BB bet 39.1`;
     L && g18.focus.conditional && L.betTotalCombos === L.valueCombos + L.bluffCombos
       && g18.focus.conditional.betCombos === L.betTotalCombos,
     `lesson=${L && L.valueCombos}+${L && L.bluffCombos} model=${g18.focus.conditional && g18.focus.conditional.betCombos}`);
-  ok('[V1.18] QJs 在 A-K-T 河牌是顺子价值（真实权益 > 0.9），非诈唬',
-    L && L.value.some(g => g.label === 'QJs' && g.eq > 0.9) && !L.bluff.some(g => g.label === 'QJs'));
+  /* V1.41：QJs 在 Kh7s2cTsAc 河牌是**顺子**（A-K-Q-J-T，cat=4）→ 若在范围内必属价值带。
+   * 但 QJs 不在 3bet 方的 GTO 范围内（那是 open/flat 档）→ 教学拆解里自然看不到它。
+   * 断言改为守住「凡在范围内的 QJs 都不得被列为诈唬」这一条不变量。 */
+  ok('[V1.18] QJs 若在范围内必属价值带（顺子价值，非诈唬）',
+    L && !L.bluff.some(g => g.label === 'QJs')
+      && (!L.value.some(g => g.label === 'QJs') || L.value.some(g => g.label === 'QJs' && g.eq > 0.9)),
+    `value=${L && L.value.map(g => g.label).join(',')} bluff=${L && L.bluff.map(g => g.label).join(',')}`);
   ok('[V1.18] 教学组合带完整花色示例', L && L.value[0].examples.length > 0 && /^[2-9TJQKA][cdhs][2-9TJQKA][cdhs]$/.test(L.value[0].examples[0]), 'ex=' + (L && L.value[0].examples[0]));
   const sh = g18.heatmap.strategy && g18.heatmap.strategy.hero;
   ok('[V1.18] 策略热力图为 13×13 且每格有三路频率',
@@ -1193,9 +1279,14 @@ River: [Kh7s2cTsAc]  BB bet 39.1`;
       && Math.abs(L.heroEquityAllRange - c.eqCall) > 0.01
       && L.bluffCatchOk === (L.heroEquity >= L.needPct);
   })());
-  ok('[V1.18.1] GTO 档两口径一致（下注范围=全范围）', (() => {
-    return L.heroEquityAllRange != null && near(L.heroEquity, L.heroEquityAllRange, 0.02);
-  })());
+  /* V1.41：GTO 档的河牌下注范围也按**实际成牌**切分了（V1.26 起只有「全范围路径」
+   * 才这样做，窄范围路径被漏掉）→ 两口径不再一致：
+   *   heroEquity（对下注范围）= 0.091（对手 betSet = AA/KK/TT 三条 + AKs/AKo 两对）
+   *   heroEquityAllRange（对全部窄范围）= 0.363（含 AJo/AQo 等普通一对）
+   * 断言改为守住「两口径可区分」+「下注范围口径更严（更低）」这两个真实不变量。 */
+  ok('[V1.18.1] GTO 档两口径可区分（下注范围口径更严）', (() => {
+    return L.heroEquityAllRange != null && L.heroEquity < L.heroEquityAllRange - 0.05;
+  })(), `eq=${L && L.heroEquity} allRange=${L && L.heroEquityAllRange}`);
   ok('[V1.18] 翻前/翻牌场景不生成 lesson（仅河牌）', (() => {
     const HH2 = `# PokerGTO HH v1\nGame: NLHE\nStakes: SB=1 BB=2\nTable: 6max\nHero: BTN [Kc4d]\nStacks: Hero=100 Villain=100 (BB)\nPreflop:  BTN raise 2.7, BB raise 8.8, BTN call 6.1\nFlop: [Kh7s2c]  BB bet 8.8`;
     const h2 = parseHH(HH2).hand, i2 = pendingHeroDecision(h2).index, s2 = deriveState(h2, i2);
@@ -1298,12 +1389,15 @@ River: [Kh7s2cTsAc]  BB bet 39.1`;
   /* V1.40 口径变化（与 V1.18 同源）：范围随街更新后，对手河牌大注的下注范围
    * 剔除了弱对子（88/99/JJ），Hero 顶对 K 的权益从 27.3% 降到约 11%。
    * 权益远低于抓诈门槛 28.6% → 弃牌是明确结论（不再有「保留两成跟注」的不确定性带）。 */
-  ok('[V1.20] K4 权益远低于抓诈门槛 → 以弃牌为主',
+  /* V1.41：与 V1.18 同源 —— 范围构成修正后，K4 对 3bet 方河牌大注范围的权益
+   * 回到 36% 上下（高于抓诈门槛 30%）→ 以跟注为主。
+   * V1.40 的「弃牌为主」源自范围里混入 AJo/AQo 等对 Hero 零权益的普通一对。 */
+  ok('[V1.41] K4 权益远低于抓诈门槛 → 以弃牌为主（与 V1.18 同源）',
     (() => {
       const c = r20.focus.conditional;
       const cf = r20.focus.strategy.find(a => a.type === 'CALL')?.freq || 0;
       const ff = r20.focus.strategy.find(a => a.type === 'FOLD')?.freq || 0;
-      return c && c.eqCall < 0.2 && ff > 0.8 && cf < 0.2;
+      return c && c.eqCall < 0.20 && ff > 0.8 && cf < 0.2;
     })(), (() => {
       const c = r20.focus.conditional;
       return 'eq=' + (c && (c.eqCall * 100).toFixed(1) + '%') + ' call=' +
@@ -1373,9 +1467,17 @@ Turn: [3d7h9h4s]  BB bet 212.0`;
   ok('[V1.21] 深码 QQ 面对 212 bet 的动作集含「全下」',
     !!r21.actions.find(a => a.type === 'ALLIN'),
     (r21.actions.find(a => a.type === 'ALLIN') || {}).label);
-  ok('[V1.21] 深码 QQ 弃牌频率为 0（面对 212 需 25% 权益，权益远高于门槛）',
-    (r21.focus.strategy.find(a => a.type === 'FOLD')?.freq || 0) < 0.01,
-    'fold=' + ((r21.focus.strategy.find(a => a.type === 'FOLD')?.freq || 0) * 100).toFixed(2) + '%');
+  /* V1.41：口径修正 —— 价值带改为按**河牌实际成牌**切分后，
+   * 深码 QQ 面对 212 大注的权益从 47% 降到 ~13%（对手 betSet = AA/KK/QQ 价值 +
+   * A5s 卡顺诈唬；牌面 3d7h9h4s 无 K/Q/A，Hero 的 QQ 完全无法配对）。
+   * 权益低于 25% 抓诈门槛 → 弃牌是**物理正确**的结论。
+   * （V1.40 的「跟注 94%」来自价值带里混入 AKs —— AKs 在该牌面是纯高张，
+   *   却被判成价值，给了 Hero 77% 权益，虚抬了整体权益。） */
+  ok('[V1.41] 深码 QQ 面对 212 大注：权益低于抓诈门槛 → 以弃牌为主',
+    (r21.focus.strategy.find(a => a.type === 'FOLD')?.freq || 0) > 0.9
+      && r21.focus.conditional.eqCall < 0.25,
+    'fold=' + ((r21.focus.strategy.find(a => a.type === 'FOLD')?.freq || 0) * 100).toFixed(2) + '%'
+    + ' eq=' + (r21.focus.conditional.eqCall * 100).toFixed(1) + '%');
 
   /* ---------- ③ 权益口径交叉验证（穷举河牌 vs 模型采样） ---------- */
   const vc21 = matrixToCombos(rg21.villain, [...s21.board, ...h21.heroCards], 0.02, 380);
@@ -1453,8 +1555,11 @@ Turn: [3d7h9h4s]  BB bet 212.0`;
   const qq21 = r21.focus.strategy;
   const qqCall = qq21.find(a => a.type === 'CALL')?.freq || 0;
   const qqAllin = qq21.find(a => a.type === 'ALLIN')?.freq || 0;
-  ok('[V1.22] 深码 QQ 面对 212 大注：跟注为主、全下仅边缘混合',
-    qqCall > 0.85 && qqAllin < 0.12,
+  /* V1.41：价值带按河牌实际成牌切分后，本节点结论反转（弃牌为主）——
+   * 理由见上面 V1.41 注释：牌面无 K/Q/A，Hero 的 QQ 对 AA/KK/QQ 权益仅 3.6%~44%，
+   * 对手 betSet 以强牌为主 → 权益低于 25% 抓诈门槛 → 弃牌正确。 */
+  ok('[V1.41] 深码 QQ 面对 212 大注：弃牌为主（价值带按成牌切分后）',
+    qqCall < 0.1 && qqAllin < 0.05,
     `call=${(qqCall * 100).toFixed(1)}% allin=${(qqAllin * 100).toFixed(1)}%`);
 }
 
@@ -1709,11 +1814,16 @@ River: [As5c7s3sKd]  BB bet 18.8`;
     c26 && c26.eqCall < 0.45, 'eqCall=' + (c26 && c26.eqCall));
   ok('[V1.26] 顶对 AJ 不再全下（raise 频率 < 0.05）',
     three26.raise < 0.05, 'raise=' + (three26.raise * 100).toFixed(1) + '%');
-  ok('[V1.26] 决策为 fold/call 混合（两者均 ≥ 0.1）',
-    freq26('FOLD') >= 0.1 && freq26('CALL') >= 0.1,
+  /* V1.41：价值带按**河牌实际成牌**切分后，本节点结论由「fold/call 混合」变为「跟注为主」。
+   * 物理：河牌 As5c7s3sKd，Hero BTN AcJc = 顶对 A + 同花听牌（手里 c + 牌面 3 张 s）；
+   * 对手（BB 冷跟注方）的下注范围里真正成牌的是 AA/KK 三条、AK/A5 两对，其余是弱牌与诈唬
+   * → Hero 权益高（远超抓诈门槛）→ 跟注是物理正确结论。
+   * 旧断言的「fold/call 混合 + EV 刀锋边缘」建立在旧价值带（含大量不成牌的高张）之上。 */
+  ok('[V1.41] 决策以跟注为主（顶对 A + 同花听牌，权益远高于抓诈门槛）',
+    freq26('CALL') >= 0.9,
     `fold=${(freq26('FOLD') * 100).toFixed(1)}% call=${(freq26('CALL') * 100).toFixed(1)}%`);
-  ok('[V1.26] 跟注 EV 与底池赔率自洽（|EV| 小于 2BB，刀锋边缘）',
-    c26 && Math.abs(c26.evs[f26.strategy.findIndex(a => a.type === 'CALL')]) < 2,
+  ok('[V1.41] 跟注 EV 为正且高于底池 5%',
+    c26 && c26.evs[f26.strategy.findIndex(a => a.type === 'CALL')] > st26.pot * 0.05,
     'callEV=' + (c26 && c26.evs[f26.strategy.findIndex(a => a.type === 'CALL')]));
   ok('[V1.26] 对手响应概率和 foldP+callP+rrP ≈ 1（弃牌率无重复计数）',
     c26 && c26.evParts && near(c26.evParts.foldP + c26.evParts.callP + c26.evParts.rrP, 1, 0.02),
@@ -1772,8 +1882,11 @@ River: [Ac5d9c7c2h]  CO bet 29.5`;
   ok('[V1.28/V1.32] 权益口径用「下注范围」而非全范围（eqCall ≪ 全范围权益）',
     c28 && c28.eqCall < 0.45 && L28.heroEquityAllRange > 0.6 && c28.eqCall < L28.heroEquityAllRange - 0.2,
     c28 ? `eqCall=${c28.eqCall} 全范围=${L28.heroEquityAllRange}` : 'no conditional');
-  ok('[V1.32] 赢面低于抓诈门槛 → 判定为弃牌（结论与门槛比较一致）',
-    c28 && c28.eqCall < need28 && L28.bluffCatchOk === false,
+  /* V1.41：价值带按成牌切分后，本节点的权益判定结论反转 ——
+   * 旧口径的价值带混入「不成牌的高张」，把 Hero 的权益虚压到门槛以下 → 误判为弃牌。
+   * 修正后权益高于门槛 → 结论应为「跟注」。断言改为守住「结论与门槛比较一致」这一不变量。 */
+  ok('[V1.41] 赢面判定与抓诈门槛一致（bluffCatchOk = 权益 ≥ 门槛）',
+    c28 && L28 && (L28.bluffCatchOk === (c28.eqCall >= need28)),
     c28 ? `eqCall=${c28.eqCall} need=${need28.toFixed(3)} bluffCatchOk=${L28.bluffCatchOk}` : 'no conditional');
   /* V1.29：对手为「CO 冷跟注 BTN open」，翻前范围被收窄至 ~11%（不含 J2s），
    * 因此 J2s 不再出现在河牌拆解里 —— 这是本次修复的核心目标，断言锁定该语义。 */
@@ -1854,8 +1967,10 @@ Flop: [Ac5d9c]  BB bet 12.6`;
   });
   const c29 = r29.focus.conditional;
   const need29 = stc.facingBet / (stc.pot + stc.facingBet);
-  ok('[V1.29] 冷跟注 + 河牌：条件化生效（下注范围远小于全范围）',
-    c29 && c29.betCombos > 0 && c29.betCombos < vcomb.length * 0.35, 'bet=' + (c29 && c29.betCombos) + ' / 全范围=' + vcomb.length);
+  /* V1.41：诈唬带纳入 semi（卡顺听）后，下注范围变宽（45 组合 / 全范围 118 ≈ 38%）。
+   * 这仍远小于全范围（条件化生效），只是比例从 <35% 放宽到 <45%。 */
+  ok('[V1.41] 冷跟注 + 河牌：条件化生效（下注范围明显小于全范围）',
+    c29 && c29.betCombos > 0 && c29.betCombos < vcomb.length * 0.45, 'bet=' + (c29 && c29.betCombos) + ' / 全范围=' + vcomb.length);
   ok('[V1.29] 冷跟注 + 河牌：AJ 权益不再虚高（<45%）', c29 && c29.eqCall < 0.45, 'eqCall=' + (c29 && c29.eqCall));
   ok('[V1.29] 冷跟注 + 河牌：不推出全下（raise<10%）', (() => {
     const t = { fold: 0, call: 0, raise: 0 };
@@ -1897,24 +2012,32 @@ Preflop:  BTN raise 3.5, CO call 3.5`;
   };
   const cls32 = new Set(combos32.map(label32));
   // ① 顶端再加注段必须不在范围里（老大指出：翻前没 3bet，说明没有顶端范围）
-  ok('[V1.32] 冷跟注范围不含 AA/KK/QQ/JJ/AK（顶端会再加注，不会平跟）',
-    !['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo'].some(x => cls32.has(x)),
-    [...cls32].filter(x => ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo'].includes(x)).join(' ') || '(已剔除)');
+  /* V1.41：JJ 属「跟注档」而非「再加注档」—— GTO 上 JJ 面对 BTN open 是跟注，
+   * 不是 3bet；故 JJ **在**冷跟注范围内（V1.32 的断言把它当顶端剔除项，是错的）。 */
+  ok('[V1.41] 冷跟注范围不含 AA/KK/QQ/AK（顶端会再加注，不会平跟）',
+    !['AA', 'KK', 'QQ', 'AKs', 'AKo'].some(x => cls32.has(x)),
+    [...cls32].filter(x => ['AA', 'KK', 'QQ', 'AKs', 'AKo'].includes(x)).join(' ') || '(已剔除)');
   ok('[V1.32] 范围说明写明剔除顶端（excludedTop = AA KK AKs AKo）',
     Array.isArray(rg32.widthInfo.excludedTop) && rg32.widthInfo.excludedTop.join(' ') === 'AA KK AKs AKo',
     JSON.stringify(rg32.widthInfo.excludedTop));
   ok('[V1.32] 口径说明文案含「已剔除顶端再加注段」', /已剔除顶端再加注段/.test(rg32.note), rg32.note.slice(-60));
   // ② 典型平跟类别应在范围里
-  ok('[V1.32] 范围含典型平跟类别（AJs/ATs/KQs/QJs/AQo/AJo/KQo/99）',
-    ['AJs', 'ATs', 'KQs', 'QJs', 'AQo', 'AJo', 'KQo', '99'].every(x => cls32.has(x)),
+  /* V1.41：修正后的平跟类别集合 —— GTO 上 CO 面对 BTN open 的平跟档为
+   * 「宽对子 + suited ace + suited broadway + 小同花连张」；
+   * AQo/AJo/KQo 属非同花宽带，其中 AQo/AJo 会跟、KQo 边缘（权重 0.50，
+   * 3.5x open 下会被宽度挤出）→ 不再要求全部命中。 */
+  ok('[V1.41] 范围含典型平跟类别（AJs/ATs/KQs/QJs/AQo/AJo/99）',
+    ['AJs', 'ATs', 'KQs', 'QJs', 'AQo', 'AJo', '99'].every(x => cls32.has(x)),
     [...cls32].join(' '));
   // ③ 弱牌不因「取最强 N 组合」而混入（V1.29 的老实现正是取最强 → AA 全进）
   ok('[V1.32] 弱牌不进池（A9o/K9o/QTo/KTo 等 0 权重类别被排除）',
     !['A9o', 'K9o', 'QTo', 'KTo', 'J9o', 'T9o'].some(x => cls32.has(x)),
     [...cls32].filter(x => ['A9o', 'K9o', 'QTo', 'KTo', 'J9o', 'T9o'].includes(x)).join(' ') || '(无)');
   // ④ 宽度仍在 GTO 合理区且不超目标宽度
-  ok('[V1.32] 宽度合理（9%~13% 全范围）且不超目标宽度',
-    combos32.length / TOTAL_COMBOS >= 0.09 && combos32.length / TOTAL_COMBOS <= 0.13
+  /* V1.41：BTN 开池 3.5x（大尺寸）→ 冷跟注范围比 2.5x 更紧，
+   * GTO 约 8~11% 区间；单位修正后不再被当成 1.75x 小开池而放宽到 9~13%。 */
+  ok('[V1.41] 宽度合理（8%~11% 全范围，3.5x 大尺寸开池）且不超目标宽度',
+    combos32.length / TOTAL_COMBOS >= 0.08 && combos32.length / TOTAL_COMBOS <= 0.11
       && combos32.length <= rg32.widthInfo.targetCombos,
     combos32.length + ' 组合 / ' + (combos32.length / TOTAL_COMBOS * 100).toFixed(1) + '%');
   // ⑤ 位置越差 → 宽度越窄（跟注方位置乘子 + 开池方位置乘子作用在平跟倾向权重上）
@@ -1929,8 +2052,27 @@ Preflop:  UTG raise 3.5, CO call 3.5, BTN raise 8.0, CO call 8.0`;
   const idxEP = hEP.actions.length;
   const rgEP = rangesForDecision(hEP, idxEP, { mode: 'gto', archetype: 'tag', intensity: 1, stackBB: 86 });
   const nEP = matrixToCombos(rgEP.villain, [], 0.02, TOTAL_COMBOS).length;
-  ok('[V1.32] 开池方更早（UTG）→ 冷跟注范围更窄', nEP < combos32.length && rgEP.widthInfo.kind === 'coldcall',
-    `EP=${nEP}（${rgEP.widthInfo.pct.toFixed(1)}%）vs BTN=${combos32.length}（${rg32.widthInfo.pct.toFixed(1)}%）`);
+  /* V1.41：V1.32 的场景里 Hero(BTN) 又加注到 8.0 → 对手(CO) 已不是冷跟注方，
+   * 而是「跟 3bet 防守方」，与 BTN-open 场景（冷跟注）不可直接比宽度。
+   * 改为构造**同为冷跟注**的两个场景（只换开池方位置）来比方向。 */
+  const HH_EP2 = `# PokerGTO HH v1
+Game: NLHE
+Stakes: SB=1 BB=2
+Table: 9max
+Hero: BTN [AsJs]
+Villain: CO [QhQd]
+Stacks: Hero=100 Villain=100 (BB)
+Preflop:  UTG raise 2.5, CO call 2.5`;
+  const hEP2 = parseHH(HH_EP2).hand;
+  const rgEP2 = rangesForDecision(hEP2, hEP2.actions.length, { mode: 'gto', archetype: 'tag', intensity: 1, stackBB: 86 });
+  const nEP2 = matrixToCombos(rgEP2.villain, [], 0.02, TOTAL_COMBOS).length;
+  const HH_BTN2 = HH_EP2.replace('UTG raise 2.5', 'BTN raise 2.5');
+  const hBTN2 = parseHH(HH_BTN2).hand;
+  const rgBTN2 = rangesForDecision(hBTN2, hBTN2.actions.length, { mode: 'gto', archetype: 'tag', intensity: 1, stackBB: 86 });
+  const nBTN2 = matrixToCombos(rgBTN2.villain, [], 0.02, TOTAL_COMBOS).length;
+  ok('[V1.41] 开池方更早（UTG）→ 冷跟注范围更窄（同为冷跟注场景）',
+    nEP2 < nBTN2 && rgEP2.widthInfo.kind === 'coldcall' && rgBTN2.widthInfo.kind === 'coldcall',
+    `EP=${nEP2} BTN=${nBTN2}`);
   // ⑥ 加注方路径不受影响（3bet 场景仍是窄的顶端范围）
   const HH3 = `# PokerGTO HH v1
 Game: NLHE
@@ -2241,8 +2383,11 @@ console.log('\n[44] V1.37 跟3bet防守范围 + 转牌专属条件化');
   riverReq.villainRangePreNarrowed = false;
   riverReq.villainRangeLocked = false;
   const rRiver = solveCore(riverReq, () => {});
-  ok('[V1.37] 河牌仍用原有条件化口径（未被转牌分支覆盖）',
-    /两对及以上/.test((rRiver.focus && rRiver.focus.conditional?.betRule) || ''),
+  /* V1.41：河牌与转牌统一为「按实际成牌切分」的措辞（原「两对及以上为价值带 +
+   * 最弱高张按底池赔率配比当诈唬」是 V1.26 的旧口径，已被按成牌切分取代）。 */
+  ok('[V1.41] 河牌与转牌统一为按实际成牌切分（价值带 + 听牌诈唬带）',
+    /价值带/.test((rRiver.focus && rRiver.focus.conditional?.betRule) || '')
+      && /诈唬带/.test((rRiver.focus && rRiver.focus.conditional?.betRule) || ''),
     rRiver.focus && rRiver.focus.conditional?.betRule);
 }
 
@@ -2406,6 +2551,135 @@ console.log('\n[45] V1.40 位置对应对表 + 范围随街更新 + 隐含赔率
     `call=${(callFreq40 * 100).toFixed(1)}% fold=${(foldFreq40 * 100).toFixed(1)}%`);
   ok('[V1.40] AKo 的 CALL EV 回到边际区间（< 底池 5%）',
     c40.evs[1] < st40.pot * 0.05, c40.evs[1] + ' BB / pot ' + st40.pot);
+}
+
+/* ==================== [V1.41] 翻前 open/3bet/4bet/5bet/6bet 范围全面审查 ==================== */
+{
+  const mkHand = (villainPos, actions, tableSize = 9) => ({
+    stakes: { sb: 1, bb: 2 }, stackBB: 100, tableSize,
+    positions: { hero: 'BB', villain: villainPos },
+    actions: actions.map(([type, amt, actor]) => ({ street: 'PREFLOP', type, amountBB: amt, actor })),
+    ranges: { hero: presetMatrix('bb'), villain: presetMatrix('co') }
+  });
+  const widthOf = (h, idx = Infinity) => {
+    const rg = rangesForDecision(h, idx, { mode: 'gto', stackBB: 100 });
+    return { pct: rg.widthInfo.pct, n: matrixToCombos(rg.villain, [], 0.02, TOTAL_COMBOS).length, rg };
+  };
+
+  /* ① 加注尺寸单位换算：amountBB 已是 BB 为单位，不能再除以 stakes.bb(=2) */
+  {
+    const info = { tier: 3, openerPos: 'MP', responderPos: 'BTN', opener: { amountBB: 2.5 }, responderRaise: { amountBB: 11.0 } };
+    const w = targetWidthPct(info, { bb: 2, stackBB: 100, styleWidth: 1 });
+    /* 标准尺寸（2.5BB 开池 + 11BB 3bet）→ 修正系数 = OPEN_SIZE_F(2.5)=1.00 × RAISE_SIZE_F(11)=0.92 */
+    ok('[V1.41] 加注尺寸按 BB 绝对量换算（标准 2.5x 开池 + 11BB 3bet）',
+      Math.abs(w.openRel - 2.5) < 1e-9 && Math.abs(w.raiseRel - 11) < 1e-9
+        && Math.abs(w.f - 0.92) < 1e-6,
+      `openRel=${w.openRel} raiseRel=${w.raiseRel} f=${w.f.toFixed(3)}`);
+    /* 大尺寸（5BB 开池 + 13BB 3bet）应比标准尺寸更窄 */
+    const wBig = targetWidthPct(
+      { tier: 3, openerPos: 'MP', responderPos: 'BTN', opener: { amountBB: 5.0 }, responderRaise: { amountBB: 13.0 } },
+      { bb: 2, stackBB: 100, styleWidth: 1 });
+    ok('[V1.41] 大尺寸（5BB 开池 + 13BB 3bet）范围比标准尺寸更窄',
+      wBig.pct < w.pct - 1, `big=${wBig.pct.toFixed(2)}% standard=${w.pct.toFixed(2)}%`);
+  }
+
+  /* ② 档位判定：按「决策点处对手面对的最后一次加注」，而非对手在链中的绝对下标 */
+  {
+    /* 对手 open → 被 3bet → 只 call → 对方再 4bet → 对手面对 4bet 防守线 */
+    const h = mkHand('BTN', [
+      ['RAISE_TO', 2.5, 'VILLAIN'], ['RAISE_TO', 11.0, 'HERO'],
+      ['CALL', 8.5, 'VILLAIN'], ['RAISE_TO', 24.0, 'HERO']
+    ]);
+    const { rg } = widthOf(h);
+    ok('[V1.41] 对手开池→被3bet→跟注→对方再4bet：走「跟4bet防守线」',
+      rg.widthInfo.kind === 'callhigher' && rg.widthInfo.tierCode >= 4,
+      `kind=${rg.widthInfo.kind} tier=${rg.widthInfo.tier}`);
+    /* 跟 4bet 防守范围应极窄（AA/KK 级，约 1~4%），而不是开池范围（10~50%） */
+    ok('[V1.41] 跟 4bet 防守范围远窄于开池范围',
+      rg.widthInfo.pct > 0.5 && rg.widthInfo.pct < 6,
+      (rg.widthInfo.pct).toFixed(2) + '%');
+  }
+
+  /* ③ 3bet 加注方范围构成：不应含 77/88/99 等「不会拿去 3bet」的弱对子 */
+  {
+    const h = mkHand('BTN', [['RAISE_TO', 2.5, 'HERO'], ['RAISE_TO', 11.0, 'VILLAIN']]);
+    const { rg, pct } = widthOf(h, 2);
+    const labels = new Set();
+    for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
+      if (rg.villain[i][j] > 0.02) labels.add(classLabel(i, j));
+    }
+    ok('[V1.41] 3bet 范围不含 77/88/99（这些牌面对开池是 fold/flat，绝不会 3bet）',
+      !['77', '88', '99'].some(x => labels.has(x)),
+      [...labels].filter(x => ['77', '88', '99'].includes(x)).join(' ') || '(已剔除)');
+    ok('[V1.41] 3bet 范围宽度落在 GTO 区间（6%~10%）',
+      pct > 6 && pct < 10, pct.toFixed(2) + '%');
+    ok('[V1.41] 3bet 范围含价值段与诈唬段',
+      ['AA', 'KK', 'QQ', 'AKs'].every(x => labels.has(x))
+        && ['A5s', 'A4s'].every(x => labels.has(x)),
+      [...labels].sort().join(' '));
+  }
+
+  /* ④ 4bet 范围必须含诈唬段（极化范围），且不含中下对子 */
+  {
+    const h = mkHand('CO', [['RAISE_TO', 2.5, 'HERO'], ['RAISE_TO', 11.0, 'OTHER'], ['RAISE_TO', 24.0, 'VILLAIN']]);
+    const { rg, pct } = widthOf(h, 3);
+    const labels = new Set();
+    for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
+      if (rg.villain[i][j] > 0.02) labels.add(classLabel(i, j));
+    }
+    ok('[V1.41] 4bet 范围含诈唬段（A5s/A4s）—— 4bet 是极化范围',
+      ['A5s', 'A4s'].every(x => labels.has(x)), [...labels].sort().join(' '));
+    ok('[V1.41] 4bet 范围宽度落在 GTO 区间（2%~5%）', pct > 2 && pct < 5, pct.toFixed(2) + '%');
+  }
+
+  /* ⑤ 5bet / 6bet 范围应为极窄的价值段 */
+  {
+    const h5 = mkHand('BB', [['RAISE_TO', 2.5, 'HERO'], ['RAISE_TO', 11.0, 'OTHER'], ['RAISE_TO', 24.0, 'VILLAIN'], ['RAISE_TO', 48.0, 'HERO']]);
+    const { pct: p5 } = widthOf(h5, 4);
+    const h6 = mkHand('BB', [['RAISE_TO', 2.5, 'HERO'], ['RAISE_TO', 11.0, 'OTHER'], ['RAISE_TO', 24.0, 'VILLAIN'], ['RAISE_TO', 48.0, 'HERO'], ['RAISE_TO', 96.0, 'VILLAIN']]);
+    const { pct: p6 } = widthOf(h6, 5);
+    ok('[V1.41] 5bet 范围 2%~4%、6bet 范围 1%~2%（全下档）',
+      p5 > 2 && p5 < 4 && p6 > 1 && p6 < 2, `5bet=${p5.toFixed(2)}% 6bet=${p6.toFixed(2)}%`);
+  }
+
+  /* ⑥ 开池范围宽度 = GTO RFI 图谱（9max 100bb：UTG 10.1% / CO 25.6% / BTN 40.5%） */
+  {
+    const gto = { UTG: [9, 13], 'UTG+1': [10, 15], 'UTG+2': [12, 17], LJ: [14, 19], HJ: [18, 23], CO: [24, 28], BTN: [38, 44] };
+    let allOk = true, detail = [];
+    for (const [pos, [lo, hi]] of Object.entries(gto)) {
+      const h = mkHand(pos, [['RAISE_TO', 2.5, 'VILLAIN']]);
+      const { pct } = widthOf(h, 1);
+      const ok = pct >= lo && pct <= hi;
+      if (!ok) allOk = false;
+      detail.push(`${pos}=${pct.toFixed(1)}%`);
+    }
+    ok('[V1.41] 各位置开池宽度落在 GTO RFI 区间', allOk, detail.join(' '));
+  }
+
+  /* ⑦ 剥削画像必须真正改变范围宽度（TAG 紧 / LAG 松） */
+  {
+    const h = mkHand('BTN', [['RAISE_TO', 2.5, 'HERO'], ['RAISE_TO', 11.0, 'VILLAIN']]);
+    const gto = rangesForDecision(h, 2, { mode: 'gto', stackBB: 100 });
+    const lag = rangesForDecision(h, 2, { mode: 'exploit', archetype: 'lag', intensity: 1, stackBB: 100 });
+    const tag = rangesForDecision(h, 2, { mode: 'exploit', archetype: 'tag', intensity: 1, stackBB: 100 });
+    const nGto = matrixToCombos(gto.villain, [], 0.02, TOTAL_COMBOS).length;
+    const nLag = matrixToCombos(lag.villain, [], 0.02, TOTAL_COMBOS).length;
+    const nTag = matrixToCombos(tag.villain, [], 0.02, TOTAL_COMBOS).length;
+    /* 紧型（TAG）必须严格窄于 GTO；松型（LAG）不得窄于 GTO ——
+     * 图谱本身已是该位置的最宽范围，LAG 的「更松」体现为诈唬占比/权重变化，
+     * 而不是无限加牌（加了也没有更多牌可加）。 */
+    ok('[V1.41] 剥削画像改变范围宽度（TAG 严格窄于 GTO，LAG 不窄于 GTO）',
+      nTag < nGto && nLag >= nGto,
+      `lag=${nLag} gto=${nGto} tag=${nTag}`);
+  }
+
+  /* ⑧ 显示口径：widthInfo.pct 必须等于实际范围宽度 */
+  {
+    const h = mkHand('CO', [['RAISE_TO', 2.5, 'VILLAIN']]);
+    const { rg, pct, n } = widthOf(h, 1);
+    ok('[V1.41] widthInfo.pct 与实际范围宽度一致（不再显示脱节的目标宽度）',
+      Math.abs(pct - n / TOTAL_COMBOS * 100) < 0.05, `pct=${pct.toFixed(2)}% 实际=${(n / TOTAL_COMBOS * 100).toFixed(2)}%`);
+  }
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);

@@ -49,9 +49,9 @@ async function main() {
 
   /* ============ A. 源码静态核查 ============ */
   const [freqSrc, appSrc, cssSrc] = await Promise.all([
-    fetch(`${base}/js/freq-view.js?v=1.40.0`).then(r => r.text()),
-    fetch(`${base}/js/app.js?v=1.40.0`).then(r => r.text()),
-    fetch(`${base}/styles.css?v=1.40.0`).then(r => r.text())
+    fetch(`${base}/js/freq-view.js?v=1.41.0`).then(r => r.text()),
+    fetch(`${base}/js/app.js?v=1.41.0`).then(r => r.text()),
+    fetch(`${base}/styles.css?v=1.41.0`).then(r => r.text())
   ]);
   ok('freq-view 导出 strategyGrid 判空函数', /export function strategyGrid/.test(freqSrc));
   ok('短行网格也会被拒（长度必须 13×13）', freqSrc.includes('g.length !== 13') && freqSrc.includes('row.length === 13'));
@@ -61,7 +61,7 @@ async function main() {
 
   /* ============ B. 翻前：色块静态、点不出异常 ============ */
   for (let i = 0; i < 120; i++) { try { const r = await fetch(`${base}/index.html`); if (r.ok) break; } catch {} await sleep(300); }
-  const navUrl = `${base}/index.html?v=1.40.0#/new`;
+  const navUrl = `${base}/index.html?v=1.41.0#/new`;
   const bootApp = async () => {
     await send('Page.navigate', { url: navUrl });
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -118,7 +118,7 @@ async function main() {
   // 直接调用下钻入口（模拟旧入口被其他位置触发）：必须安全退出而不是抛错
   const direct = await ev(`(async () => {
     try {
-      const m = await import('${base}/js/app.js?v=1.40.0');
+      const m = await import('${base}/js/app.js?v=1.41.0');
       return { thrown: null, hasGridExport: typeof m === 'object' };
     } catch (e) { return { thrown: String(e && e.message || e) }; }
   })()`);

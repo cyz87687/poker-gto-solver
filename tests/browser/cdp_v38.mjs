@@ -32,7 +32,7 @@ async function main() {
 
   /* ============ 源码静态核查 ============ */
   const [rbaSrc] = await Promise.all([
-    fetch(`${base}/js/range-by-action.js?v=1.40.0`).then(r => r.text())
+    fetch(`${base}/js/range-by-action.js?v=1.41.0`).then(r => r.text())
   ]);
   ok('range-by-action 导出冷跟注识别函数', rbaSrc.includes('export function preflopCallerInfo'));
   ok('range-by-action 导出冷跟注宽度函数', rbaSrc.includes('export function targetColdCallPct'));
@@ -40,10 +40,10 @@ async function main() {
   ok('rangesForDecision 接入冷跟注分支', rbaSrc.includes('buildColdCallRangeMatrix') && rbaSrc.includes("kind === 'coldcall'"));
 
   /* ============ 页面端到端 ============ */
-  await send('Page.navigate', { url: `${base}/index.html?v=1.40.0#/new` });
+  await send('Page.navigate', { url: `${base}/index.html?v=1.41.0#/new` });
   for (let i = 0; i < 100; i++) { if (await ev("document.readyState==='complete' && !!document.querySelector('#app')?.innerHTML.length")) break; await sleep(200); }
   const boot = await ev(`(() => ({ hasApp: !!document.querySelector('#app')?.innerHTML.length, ver: (document.querySelector('script[src*="app.js"]')?.src || '').match(/v=[\\d.]+/)?.[0] || '' }))()`);
-  ok('页面正常加载且引用 V1.40.0', boot && boot.hasApp === true && boot.ver === 'v=1.40.0', JSON.stringify(boot));
+  ok('页面正常加载且引用 V1.41.0', boot && boot.hasApp === true && boot.ver === 'v=1.41.0', JSON.stringify(boot));
 
   const hhLines = [
     '# PokerGTO HH v1',
@@ -61,10 +61,10 @@ async function main() {
   const expr = [
     '(async () => {',
     "  const base='" + base + "';",
-    "  const hand=await import(base+'/js/hand.js?v=1.40.0');",
-    "  const rba=await import(base+'/js/range-by-action.js?v=1.40.0');",
-    "  const cards=await import(base+'/js/cards.js?v=1.40.0');",
-    "  const core=await import(base+'/js/solver-core.js?v=1.40.0');",
+    "  const hand=await import(base+'/js/hand.js?v=1.41.0');",
+    "  const rba=await import(base+'/js/range-by-action.js?v=1.41.0');",
+    "  const cards=await import(base+'/js/cards.js?v=1.41.0');",
+    "  const core=await import(base+'/js/solver-core.js?v=1.41.0');",
     '  const HH=' + hhLit + ';',
     '  const h=hand.parseHH(HH).hand, idx=hand.pendingHeroDecision(h).index, st=hand.deriveState(h,idx);',
     "  const ci=rba.preflopCallerInfo(h,'villain',idx);",
@@ -91,7 +91,9 @@ async function main() {
   ok('J2s 权重归零（翻进不来）', r && r.j2 < 0.02, 'J2s=' + (r && r.j2));
   ok('34s 权重归零', r && r.t34 < 0.02, '34s=' + (r && r.t34));
   ok('范围口径文案标注「冷跟注」', r && typeof r.note === 'string' && r.note.includes('冷跟注'), r && r.note);
-  ok('河牌条件化仍启用（下注范围远小于全范围）', r && r.betCombos > 0 && r.betCombos < r.combos * 0.35, r && ('bet=' + r.betCombos + ' / 全范围=' + r.combos));
+  /* V1.41：诈唬带纳入 semi（卡顺听）后，下注范围变宽（45/118 ≈ 38%），
+   * 仍显著小于全范围 —— 条件化依然生效。 */
+  ok('河牌条件化仍启用（下注范围明显小于全范围）', r && r.betCombos > 0 && r.betCombos < r.combos * 0.45, r && ('bet=' + r.betCombos + ' / 全范围=' + r.combos));
   ok('AJ 权益不再虚高（<45%）', r && r.eqCall < 0.45, 'eqCall=' + (r && r.eqCall));
   ok('不推出全下（raise<10%）', r && r.tf.raise < 0.10, r && ('f=' + (r.tf.fold * 100).toFixed(0) + '% c=' + (r.tf.call * 100).toFixed(0) + '% r=' + (r.tf.raise * 100).toFixed(0) + '%'));
   ok('抓诈门槛物理口径 29.5/103≈28.6%', r && Math.abs(r.need - 0.286) < 0.002, r && r.need.toFixed(4));

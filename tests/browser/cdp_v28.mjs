@@ -66,7 +66,11 @@ async function main() {
   // 但 MDF 概念与「弃太多会被打劫」的因果必须保留 —— 断言改查这两点。
   ok('教学解释 MDF 与「不能弃太多」的道理', d.lessonSecs.some(s => /MDF/.test(s) && /打劫/.test(s)), (d.lessonSecs[1]||'').slice(0,140));
   ok('教学含 TAG/LAG 频率调整', d.lessonSecs.some(s => /TAG/.test(s) && /LAG/.test(s)), (d.lessonSecs[3]||'').slice(0,140));
-  ok('教学展示价值/诈唬组合及数量', d.combos.length >= 4 && d.combos.some(x => /QJs/.test(x)), d.combos.slice(0,8).join(' '));
+  /* V1.41：价值带改为按**河牌实际成牌**切分后，展示的组合变成
+   * 「对手真正开大注的牌」——三条/两对（AA/KK/TT/AK）+ 薄价值对子（AQ）。
+   * 旧断言要求含 QJs：QJs 是顺子，但**不在 3bet 方的 GTO 范围内**（那是 open/flat 档），
+   * 故不该出现在教学的价值带里。 */
+  ok('教学展示价值/诈唬组合及数量（含成牌标注）', d.combos.length >= 4 && d.combos.some(x => /三条|两对/.test(x)), d.combos.slice(0,8).join(' '));
   ok('策略热力图为 13×13 = 169 格', d.stratCells === 169, 'cells=' + d.stratCells);
   ok('策略格子写入手牌类别（A6s / AK / 66 形式）',
     d.stratLetters.length > 50 && d.stratLetters.every(x => /^[2-9TJQKA]{1,2}[so]?$/.test(x)),

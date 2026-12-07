@@ -50,12 +50,12 @@ async function main() {
   await send('Page.enable'); await send('Runtime.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__errors=[];window.addEventListener("error",e=>window.__errors.push(String(e.message)));' });
   const base = `http://127.0.0.1:${PORT}`;
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/index.html?v=1.40.0`)).ok) break; } catch {} await sleep(300); }
+  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/index.html?v=1.41.0`)).ok) break; } catch {} await sleep(300); }
 
   /* A. 静态源码核查 */
-  const appSrc = await fetch(`${base}/js/app.js?v=1.40.0`).then(r => r.text());
-  const solverSrc = await fetch(`${base}/js/solver-core.js?v=1.40.0`).then(r => r.text());
-  const rangeSrc = await fetch(`${base}/js/range-by-action.js?v=1.40.0`).then(r => r.text());
+  const appSrc = await fetch(`${base}/js/app.js?v=1.41.0`).then(r => r.text());
+  const solverSrc = await fetch(`${base}/js/solver-core.js?v=1.41.0`).then(r => r.text());
+  const rangeSrc = await fetch(`${base}/js/range-by-action.js?v=1.41.0`).then(r => r.text());
   ok('教学函数已通用化', /function decisionLessonHtml/.test(appSrc) && !/仅在河牌面对下注时提供决策教学/.test(appSrc));
   ok('教学含动作级原因区块', appSrc.includes('lesson-action-sec') && appSrc.includes('为什么均衡这样选'));
   ok('求解器输出 decisionLesson 与 comboStrategy', /buildDecisionLesson/.test(solverSrc) && /buildComboStrategies/.test(solverSrc) && solverSrc.includes('comboStrategyGto'));
@@ -63,7 +63,7 @@ async function main() {
 
   const boot = async () => {
     await ev(`localStorage.clear()`);
-    await send('Page.navigate', { url: `${base}/index.html?v=1.40.0#/new` });
+    await send('Page.navigate', { url: `${base}/index.html?v=1.41.0#/new` });
     for (let i = 0; i < 200; i++) { if (await ev("document.readyState==='complete' && !!document.querySelector('#app')?.innerHTML.length")) break; await sleep(200); }
     await sleep(350);
   };

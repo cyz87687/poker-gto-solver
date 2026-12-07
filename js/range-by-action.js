@@ -19,8 +19,8 @@
  * 设计约束：仅用于本次求解；不写回 hand.ranges，不改动 IndexedDB 已录数据。
  * Hero 手牌已知，其范围保持原样，避免手牌条件频率因手牌被排除而退化。
  */
-import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS, eval7 } from './cards.js?v=1.40.0';
-import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.40.0';
+import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS, eval7 } from './cards.js?v=1.41.0';
+import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.41.0';
 
 /** 52 choose 2 —— 全范围组合总数，宽度百分比以此为分母 */
 export const TOTAL_COMBOS = 1326;
@@ -268,7 +268,9 @@ export function heroGateRangeMatrix(hand, decisionIndex = Infinity) {
     if (a.type !== 'RAISE_TO' && a.type !== 'ALLIN' && a.type !== 'BET') continue;
     const amt = Number(a.amountBB) || 0;
     if (amt <= highest + 1e-6) continue;
-    chain.push({ idx: i, side: actorSide(hand, a), amountBB: amt });
+    /* V1.41：记录 actor 位置标签 —— 链上若有第三方开池，
+     * sidePos(hand,'other') 取不到位置，需用 actor 兜底（与冷跟注路径同源修复）。 */
+    chain.push({ idx: i, side: actorSide(hand, a), actor: a.actor, amountBB: amt });
     highest = amt;
   }
   return chain;
@@ -279,20 +281,85 @@ export function heroGateRangeMatrix(hand, decisionIndex = Infinity) {
  *   对方是再加注方（链中位置 ≥ 2）→ 3bet / 4bet / 5bet 档，按 L1 位置对表收窄
  *   对方是开池方（链中第 1 位）   → 开池档，按各位置开池宽度收窄
  *   对方完全未加注                → null，维持位置预设
+ *
+ * V1.41：**档位必须按「对手自己的加注层级」判定，不能按链上的绝对位置。**
+ * 旧实现 `chainIndex = last + 1`（last = 对手在链中的下标），把「链上有几个加注」
+ * 当成了「对手是第几档加注」。多方混战时二者会脱节：
+ *   例：UTG open → BTN 3bet → Hero 4bet → 对手(UTG) 5bet
+ *       链 = [UTG, BTN, Hero, 对手]，对手在链上的下标是 3 → 旧实现判成 5bet 档（正确），
+ *       但反过来：UTG open → 对手(UTG) 只跟注 → 链 = [UTG]，下标 0 → 判成开池档（也正确）。
+ *       真正的错例是**链上有第三方**：UTG open → 第三方 3bet → 对手(CO) 4bet
+ *       → 链 = [UTG, third, CO]，对手下标 2 → 旧实现判成 4bet 档（正确），
+ *       但 UTG open → 第三方 3bet → 第三方 4bet → 对手(CO) 跟注
+ *       → 对手下标 = -1（对手没加注）→ 返回 null（正确）。
+ *       真正被误判的是：**对手开池后被 3bet 跟注**，此时对手在链上下标为 0，
+ *       旧实现判成「开池档」→ 用了开池范围（AA/KK/QQ 全在），
+ *       而对手实际只跟注了 3bet，其范围是「跟 3bet 防守范围」（不该含 AA/KK）。
+ *       V1.37 已为此新增 call3bet 防守线，但**若第三方先开池**，
+ *       open/re 的归属判定会失效（见 preflopCall3BetInfo 的注释）。
+ * 因此 V1.41 改为：档位 = 对手在链中**最后一次加注**所处的层级，
+ * 即「链中到对手为止的加注总数」——这与 GTO 的 open/3bet/4bet 计数口径一致
+ * （BB 的 3bet 前面有 1 次开池；UTG 面对 3bet 后的 4bet 前面有 2 次加注）。
  */
 export function preflopRaiseTier(hand, side, decisionIndex = Infinity) {
-  const chain = preflopRaiseChain(hand, decisionIndex);
-  const s = String(side || 'villain').toLowerCase();
-  let last = -1;
-  chain.forEach((c, i) => { if (c.side === s) last = i; });
-  if (last < 0) return null;
-  const chainIndex = last + 1;
-  const isOpener = last === 0;
-  const tier = isOpener ? 2 : chainIndex <= 2 ? 3 : chainIndex === 3 ? 4 : chainIndex === 4 ? 5 : 6;
+  const st = preflopFinalState(hand, side, decisionIndex);
+  if (!st) return null;
   return {
-    chain, chainIndex, tier, tierLabel: TIER_LABEL[tier], isOpener,
-    opener: chain[0], responderRaise: chain[last],
-    openerPos: sidePos(hand, chain[0].side), responderPos: sidePos(hand, s)
+    chain: st.chain, chainIndex: st.chainIndex, tier: st.tier,
+    tierLabel: TIER_LABEL[st.tier], isOpener: st.role === 'aggressor' && st.tier === 2,
+    opener: st.chain[0], responderRaise: st.chain[st.lastIdx],
+    openerPos: st.openerPos, responderPos: st.responderPos,
+    /* V1.41：透出 subjectPos（**对手自己**的位置）—— 图谱按它选，
+     * 不能用 responderPos（那是最后一次加注者，可能是 Hero）。 */
+    subjectPos: st.subjectPos,
+    role: st.role
+  };
+}
+
+/**
+ * 决策点处，某一方在翻前的**最终状态**（V1.41 新增，统一口径）。
+ *
+ * 物理问题：对手的档位不是由「它最后一次加注在链中的位置」决定的，
+ * 而是由**决策点处它面对的最后一次加注**决定 —— 谁做的这手加注，
+ * 决定了对手此刻是「进攻方」还是「防守方」：
+ *   · 最后那次加注是**对手自己**做的 → 对手是进攻方，
+ *     其范围 = 该档位的**加注方范围**（open/3bet/4bet/5bet/6bet 图谱）；
+ *   · 最后那次加注是**别人**做的 → 对手是防守方，
+ *     其范围 = 「面对该档位的继续范围」（跟 3bet / 跟 4bet / 跟 5bet / 跟 6bet）。
+ *
+ * 旧实现用「对手在链中的下标」判档位，两个后果：
+ *   ① 对手开池→被 3bet→只 call→**对方再 4bet** 时，对手下标仍是 0（开池位），
+ *      被判成「开池档」→ 用了 10~50% 的开池范围，而不是 ~3% 的跟 4bet 防守范围；
+ *   ② 对手一路加到 5bet、随后面对 6bet 只是 call 时，
+ *      被判成「5bet 加注方范围」，而实际应按「跟 6bet 防守」处理。
+ *
+ * 返回 { role:'aggressor'|'defender', tier, chain, chainIndex, lastIdx, ... }
+ */
+export function preflopFinalState(hand, side, decisionIndex = Infinity) {
+  const chain = preflopRaiseChain(hand, decisionIndex);
+  if (!chain.length) return null;
+  const s = String(side || 'villain').toLowerCase();
+  const lastIdx = chain.length - 1;
+  const last = chain[lastIdx];
+  const role = last.side === s ? 'aggressor' : 'defender';
+  /* 档位：链中第 k 次加注（0-based）对应 GTO 的 (k+2) 档 —— 0=open(2bet)、1=3bet… */
+  const tier = Math.min(6, lastIdx + 2);
+  /* 开池方位置：链中首次加注者的位置。第三方开池时用 actor 标签兜底
+   * （V1.32 已在冷跟注路径修过同类问题，这里同步）。 */
+  const first = chain[0];
+  const openerPos = (first.side === 'other'
+    ? String(first.actor || '').toUpperCase()
+    : sidePos(hand, first.side)) || String(first.actor || '').toUpperCase();
+  /* responderPos = **对手自己**的位置（图谱按「谁在做这个动作」选）。
+   * 注意不能取最后一次加注者的位置 —— 那是 Hero，不是对手。 */
+  const sPos = sidePos(hand, s) || String(side || '').toUpperCase();
+  const responderPos = (last.side === 'other'
+    ? String(last.actor || '').toUpperCase()
+    : sidePos(hand, last.side)) || String(last.actor || '').toUpperCase();
+  return {
+    role, tier, chain, chainIndex: lastIdx + 1, lastIdx,
+    opener: first, last,
+    openerPos, responderPos, subjectPos: sPos
   };
 }
 
@@ -304,16 +371,24 @@ export function archetypeWidth(archetype, intensity = 1) {
   return 1 + (A.width - 1) * (Number.isFinite(k) ? k : 1);
 }
 
-/** 由档位与结构修正算出目标绝对宽度（占全范围 %） */
+/**
+ * 由档位与结构修正算出目标绝对宽度（占全范围 %）
+ *
+ * V1.41：**单位换算修正**。
+ * 旧实现 `openRel = amountBB / bb`（bb = stakes.bb = 2）把「以 BB 为单位」的加注额
+ * 又除了一次盲注面值 → 标准 2.5x 开池被当成 1.25x，尺寸修正系数系统性取到 1.12
+ * 而不是 1.00，所有档位宽度被高估约 12%。
+ * 依据：deriveState 的底池是 `sb/bb + 1 = 1.5`（BB 为单位）后直接累加 amountBB，
+ * 全代码链路的 amountBB 均为 BB 数量，故此处**不再除以 bb**。
+ */
 export function targetWidthPct(info, opts = {}) {
-  const bb = Number(opts.bb) || 2;
   const styleWidth = Number(opts.styleWidth) || 1;
-  const openRel = (Number(info.opener?.amountBB) || 0) / bb;
-  const raiseRel = (Number(info.responderRaise?.amountBB) || 0) / bb;
+  const openRel = Number(info.opener?.amountBB) || 0;     // BB 为单位
+  const raiseRel = Number(info.responderRaise?.amountBB) || 0;
   const stackBB = Number(opts.stackBB) || 0;
   let base;
   if (info.tier === 2) {
-    // 开池档：对手自己开的池 → 范围宽度由其位置决定（BTN 约 42%、CO 约 24%、EP 约 16%）
+    // 开池档：对手自己开的池 → 范围宽度由其位置决定
     base = clamp(OPEN_WIDTH[OPENER_CLASS[info.openerPos]] ?? 20, OPEN_CLAMP[0], OPEN_CLAMP[1]);
   } else if (info.tier === 3) {
     const fo = F_OPENER[OPENER_CLASS[info.openerPos]] ?? 1;
@@ -394,9 +469,9 @@ export function preflopCallerInfo(hand, side, decisionIndex = Infinity) {
 
 /** 冷跟注目标宽度（绝对全范围 %） */
 export function targetColdCallPct(info, opts = {}) {
-  const bb = Number(opts.bb) || 2;
   const styleWidth = Number(opts.styleWidth) || 1;
-  const openRel = (Number(info.opener?.amountBB) || 0) / bb;
+  /* V1.41：单位修正 —— amountBB 已是 BB 为单位，不再除以 stakes.bb（见 targetWidthPct 注释）。 */
+  const openRel = Number(info.opener?.amountBB) || 0;
   const stackBB = Number(opts.stackBB) || 0;
   const base = clamp(
     COLDCALL_ANCHOR_PCT * (F_COLDCALL_POS[RESPONDER_CLASS[info.responderPos]] ?? 0.85)
@@ -428,6 +503,11 @@ export function buildColdCallRangeMatrix(hand, decisionIndex = Infinity, opts = 
   const openerF = F_COLDCALL_OPENER[OPENER_CLASS[info.openerPos]] ?? 1;
   const f = posF * openerF * (Number(opts.styleWidth) || 1);
   const classes = [];
+  /* 双向遍历 (i,j)：矩阵约定（cards.js comboClass）是
+   *   同花 → matrix[hi, lo]（i>j）、非同花 → matrix[lo, hi]（i<j）。
+   * 因此 i>j 与 i<j 两侧分别是**不同**的类别（同花 vs 同点数的非同花），
+   * 必须都遍历 —— 单向遍历会丢掉全部非同花类别。
+   * coldCallClassWeight(i,j) 的 i>j 判断与该约定一致，无需额外归一化。 */
   for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
     const w0 = coldCallClassWeight(i, j);
     if (w0 <= 0) continue;
@@ -438,11 +518,49 @@ export function buildColdCallRangeMatrix(hand, decisionIndex = Infinity, opts = 
   const matrix = emptyMatrix();
   let acc = 0;
   const used = [];
+  /* V1.41：**宽度选取改为「跳过装不下的、继续往下填」**。
+   * 旧实现「装不下即停（break）」：当剩余空间装不下当前类别（如 KQo 需 12 组合、
+   * 只剩 9 个）就整体中断，导致**后面所有类别一并丢失** —— 一个类别的组合数
+   * 边界就能让范围少出好几类（实测 CO 冷跟注 BTN 3.5x open 时 KQo 被整段丢掉，
+   * 范围少了 12 个组合）。
+   * 改为「跳过装不下的、继续往下填」：只丢当前这一类，后续类别仍有机会进范围，
+   * 且总宽度不会超过目标（acc < targetCombos 才继续）。 */
+  /* 两阶段填充（V1.41）：
+   *  ① 先按权重降序装入**能装下**的类别；
+   *  ② 若结束时仍有较大组合数（12 组合的非同花大牌）因「剩余空间不足」被跳过，
+   *     则允许「挤掉已选中的**低权重**类别」把它换进来 ——
+   *     否则会出现「AQo(权重0.595, 12组合) 因放不下被跳过，
+   *     而 AQs(权重0.425, 4组合) 反而入选」这种权重倒挂。
+   * 换入条件：被挤掉的类别权重必须**低于**换入者，且宽度仍不超目标。 */
   for (const c of classes) {
-    if (acc + c.combos > targetCombos) break;   // 装不下即停：不超目标宽度
+    if (acc >= targetCombos) break;                 // 已达目标宽度
+    if (acc + c.combos > targetCombos) continue;    // 这一类装不下 → 先跳过，稍后尝试换入
     matrix[c.i][c.j] = c.w;
     acc += c.combos;
-    used.push({ label: classLabelOf(c.i, c.j), combos: c.combos, w: c.w });
+    used.push({ label: classLabelOf(c.i, c.j), combos: c.combos, w: c.w, i: c.i, j: c.j });
+  }
+  /* ② 换入被跳过的较大类别：挤掉权重最低的已选类别（同等数量） */
+  for (const c of classes) {
+    if (acc >= targetCombos) break;
+    if (acc + c.combos <= targetCombos) continue;    // 这一类其实装得下（已在上一步入选）
+    if (used.some(u => u.label === classLabelOf(c.i, c.j))) continue;  // 已入选
+    /* 找出权重最低且组合数 ≤ 剩余空间的已选类别，作为被挤掉的候选 */
+    let worst = -1;
+    for (let k = 0; k < used.length; k++) {
+      if (used[k].w >= c.w) continue;               // 只挤掉权重更低的
+      if (used[k].combos > targetCombos - acc) continue;
+      if (worst < 0 || used[k].w < used[worst].w) worst = k;
+    }
+    if (worst < 0) continue;
+    const drop = used[worst];
+    matrix[drop.i] = matrix[drop.i] || emptyMatrix();
+    delete matrix[drop.i][drop.j];
+    if (!matrix[drop.i][drop.j]) matrix[drop.i][drop.j] = 0;
+    acc -= drop.combos;
+    used.splice(worst, 1);
+    matrix[c.i][c.j] = c.w;
+    acc += c.combos;
+    used.push({ label: classLabelOf(c.i, c.j), combos: c.combos, w: c.w, i: c.i, j: c.j });
   }
   if (!acc) return null;
   return {
@@ -509,25 +627,232 @@ function coldCallExcludedTop() {
   });
 }
 
+/* ---------------- V1.41：跟 4bet/5bet/6bet 的防守范围 ---------------- */
+/**
+ * 背景（V1.41 审计）：
+ *   场景「对手开池 → 被再加注 → 只 call」，若对手面对的是 4bet 及以上，
+ *   其范围是**极窄的继续范围**（AA/KK 级别，1~3.5%），而不是开池范围（10~50%）。
+ *   旧实现完全没有这条线 → 这类牌谱会退化成「开池档」，
+ *   把 AA/KK/QQ/AK 全部留在范围里 → 对手权益被系统性高估。
+ *
+ * 物理口径：面对 4bet 的继续范围（GTO 约 3%）以 JJ+/AK 为主；
+ * 面对 5bet 约 2%；面对 6bet（全下）约 1%。
+ * 数据依据见 preflop-ranges.js 的 DEF_4BET / DEF_5BET / DEF_6BET 注释。
+ *
+ * 识别方式：对手开池（链上首次加注）→ 被他人加注 → 对手只 call 未再加注，
+ * 且被加注的档位 ≥ 4bet。
+ */
+export function preflopHigherBetDefenseInfo(hand, side, decisionIndex = Infinity) {
+  const d = preflopDefenseInfo(hand, side, decisionIndex);
+  if (!d || d.tier < 4) return null;
+  return {
+    openerPos: d.openerPos, aggressorPos: d.aggressorPos,
+    openAmountBB: d.openAmountBB, raiseAmountBB: d.raiseAmountBB,
+    tier: d.tier, tierLabel: TIER_LABEL[d.tier] || `${d.tier}bet+`
+  };
+}
+
+/** 为「跟 4bet/5bet/6bet 防守方」派生范围；返回 null 表示不在这条线上。 */
+export function buildHigherBetDefenseMatrix(hand, decisionIndex = Infinity, opts = {}) {
+  const info = preflopHigherBetDefenseInfo(hand, opts.side || 'villain', decisionIndex);
+  if (!info) return null;
+  const prof = defProfile(info.tier, info.openerPos);
+  const built = profileToMatrix(prof);
+  if (!built) return null;
+  const matrix = emptyMatrix();
+  let seat = 0, eff = 0;
+  const used = [];
+  for (const c of built.classes) {
+    matrix[c.i][c.j] = c.weight;
+    seat += c.combos;
+    eff += c.combos * c.weight;
+    used.push({ label: c.label, combos: c.combos, w: c.weight });
+  }
+  if (!seat) return null;
+  return {
+    matrix, info,
+    target: {
+      pct: seat / TOTAL_COMBOS * 100,
+      basePct: built.effCombos / TOTAL_COMBOS * 100,
+      f: 1, styleWidth: 1,
+      openRel: Number(info.openAmountBB) || 0,
+      raiseRel: Number(info.raiseAmountBB) || 0
+    },
+    targetCombos: seat, presetCombos: seat,
+    actualCombos: matrixToCombos(matrix, [], 0.02, TOTAL_COMBOS).length,
+    effCombos: Math.round(eff),
+    classes: used,
+    profileKind: 'def' + info.tier
+  };
+}
+
+/* ---------------- V1.41：图谱驱动的翻前档位范围 ---------------- */
+/**
+ * 背景（V1.41 审计）：
+ *   旧实现在 3bet/4bet/5bet/6bet 档位用「位置防守预设 → 按牌力强度序截断」近似，
+ *   得到的是「防守范围里最强的 N%」而非真正的加注范围。三处硬错误：
+ *     ① 3bet 范围里混进 77/88/99/TT —— GTO 上这些牌面对开池是 fold/flat，绝不会 3bet；
+ *     ② 4bet 范围完全没有诈唬段（A5s/A4s）—— 4bet 是极化范围，缺诈唬就不成立；
+ *     ③ 6bet 范围是 AA/KK/QQ —— 6bet 是全下档，QQ 不在其中。
+ *   正确做法：**图谱即权威**（与 V1.40 对「跟 3bet 防守线」的处理一致）。
+ *   每个档位给出「价值带 + 诈唬带」清单，权重即平跟/加注倾向，宽度由组合数自然导出。
+ */
+import {
+  RFI_9MAX, RFI_6MAX, RFI_BB_APPROX,
+  AGGR_3BET, AGGR_4BET, AGGR_5BET, AGGR_6BET,
+  DEF_4BET, DEF_5BET, DEF_6BET,
+  expandProfile
+} from './preflop-ranges.js?v=1.41.0';
+
+/** 位置 → 位置类（EP 覆盖 UTG~MP；与 OPENER_CLASS 同口径） */
+const POS_CLASS = { ...OPENER_CLASS };
+
+/** 开池图谱：按位置取（RFI 档用）。9max/6max 分表；BB 无权威 RFI 数据 → 近似标注。 */
+function openProfile(hand, pos) {
+  const p = String(pos || '').toUpperCase();
+  const size = Number(hand?.tableSize) === 6 ? 6 : 9;
+  const tbl = size === 6 ? RFI_6MAX : RFI_9MAX;
+  if (p === 'BB') return { profile: RFI_BB_APPROX, approx: true };
+  /* 先按精确名查表（9max 表：UTG/UTG+1/UTG+2/LJ/HJ/CO/BTN/SB；
+   * 6max 表：UTG/MP/CO/BTN/SB）。 */
+  const direct = tbl[p];
+  if (direct) return { profile: direct, approx: false };
+  /* 跨桌型位置名兜底：6max 的 MP 落到 9max 的 UTG+2（都是「第三个位置」）；
+   * 9max 的 UTG+1/UTG+2/LJ 落到 6max 的 MP。 */
+  const EP9 = { 'UTG+1': 'UTG+1', 'UTG+2': 'UTG+2', LJ: 'LJ', HJ: 'HJ' };
+  const EP6 = { 'UTG+1': 'MP', 'UTG+2': 'MP', LJ: 'MP', HJ: 'MP' };
+  const alt = size === 9 ? EP9[p] : EP6[p];
+  if (alt && tbl[alt]) return { profile: tbl[alt], approx: false };
+  /* 仍查不到（如 9max 的 MP）→ 退到同类早期位，并标注为近似 */
+  const fallback = tbl[POS_CLASS[p] === 'EP' ? 'UTG' : POS_CLASS[p]];
+  return { profile: fallback || tbl.UTG, approx: true };
+}
+
+/** 加注方图谱：tier 3/4/5/6 → 按加注方位置类 */
+function aggrProfile(tier, pos) {
+  const cls = POS_CLASS[String(pos || '').toUpperCase()] || 'CO';
+  const tbl = { 3: AGGR_3BET, 4: AGGR_4BET, 5: AGGR_5BET, 6: AGGR_6BET }[tier];
+  return tbl?.[cls] || tbl?.CO || null;
+}
+
+/** 防守方图谱：面对 4bet/5bet/6bet 的继续范围 */
+function defProfile(tier, pos) {
+  const cls = POS_CLASS[String(pos || '').toUpperCase()] || 'CO';
+  const tbl = { 4: DEF_4BET, 5: DEF_5BET, 6: DEF_6BET }[tier];
+  return tbl?.[cls] || tbl?.CO || null;
+}
+
+/**
+ * 图谱 → 范围矩阵 + 统计。
+ * 权重 1.0 = 总是该动作；0.5 = 一半时间。席位宽度与等效宽度分别统计。
+ */
+function profileToMatrix(profile) {
+  if (!profile) return null;
+  const classes = expandProfile(profile);
+  if (!classes.length) return null;
+  const matrix = emptyMatrix();
+  let seat = 0, eff = 0;
+  for (const c of classes) {
+    matrix[c.i][c.j] = c.weight;
+    seat += c.combos;
+    eff += c.combos * c.weight;
+  }
+  return { matrix, classes, seatCombos: seat, effCombos: Math.round(eff) };
+}
+
 /**
  * 为本次求解派生最终对手范围（绝对宽度口径）。
  * 返回 null 表示「无需收窄」（对手不是再加注方 / 无加注）。
+ *
+ * V1.41：改为**图谱驱动** —— tier 2（开池）走 RFI 图谱，tier 3/4/5/6（再加注）
+ * 走对应加注方图谱。旧实现用「位置防守预设按牌力截断」，构成与 GTO 明显不符。
  */
 export function buildPreflopRangeMatrix(hand, decisionIndex = Infinity, opts = {}) {
   const info = preflopRaiseTier(hand, opts.side || 'villain', decisionIndex);
   if (!info) return null;
-  const base = hand?.ranges?.villain || null;
-  if (!base) return null;
-  const presetCombos = matrixToCombos(base, [], 0.02, TOTAL_COMBOS).length;
-  if (!presetCombos) return null;
   const t = targetWidthPct(info, {
     bb: hand?.stakes?.bb, stackBB: opts.stackBB, styleWidth: opts.styleWidth
   });
-  const targetCombos = Math.max(1, Math.round(t.pct / 100 * TOTAL_COMBOS));
-  const matrix = narrowRangeTop(base, targetCombos / presetCombos);
+
+  /* 图谱选择（V1.41）：
+   *   进攻方（role='aggressor'，最后那次加注是自己做的）：
+   *     tier 2 → 该位置的开池（RFI）图谱
+   *     tier ≥3 → 该位置对应档位的加注方图谱
+   *   防守方（role='defender'）→ 面对该档位的继续范围（DEF_* 图谱）。
+   *
+   * 结构修正（尺寸/深度/风格）作用在**权重**上而非裁剪组合 —— 图谱构成是权威。 */
+  let prof = null, profKind = '', approx = false;
+  /* 图谱按**对手自己的位置**选取（subjectPos）——
+   * responderPos 是最后一次加注者（可能是 Hero），不能用于选图谱。 */
+  const myPos = info.subjectPos;
+  if (info.role === 'defender') {
+    if (info.tier === 3) {
+      /* 面对 3bet：沿用 V1.40 的**位置对感知**应对表（V3BET_PROFILES）——
+       * 它比通用 DEF 表更准（不同位置对的 3bet 应对结构完全不同）。 */
+      const v3 = v3betProfile(info.openerPos, info.responderPos);
+      prof = { v: v3.c, h: [].concat(v3.m || [], v3.s || [], v3.f || []) };
+      profKind = 'def3';
+    } else {
+      prof = defProfile(info.tier, myPos);
+      profKind = 'def' + info.tier;
+    }
+  } else if (info.tier === 2) {
+    const o = openProfile(hand, myPos);
+    prof = o.profile; approx = o.approx; profKind = 'rfi';
+  } else {
+    prof = aggrProfile(info.tier, myPos);
+    profKind = 'aggr' + info.tier;
+  }
+  const built = profileToMatrix(prof);
+  if (!built) return null;
+
+  /* 结构修正（尺寸/深度/风格）：
+   *  f < 1（深码/大尺寸）→ 诈唬带权重下调（更紧）；f > 1 → 上调（更松）。
+   *
+   * V1.41：**风格倍率必须真正改变范围宽度** —— 否则剥削模式（TAG 紧 / LAG 松）
+   * 会完全失效（旧实现是「目标宽度 × styleWidth → 截断」，宽度随画像变化）。
+   * 现在图谱给的是**基准构成**，styleWidth 决定「取多宽」：
+   *   宽度 = 图谱席位宽度 × styleWidth（夹紧在 [0.55, 1.6] × 基准），
+   *   再按**权重降序**裁到该宽度 —— 保证「紧画像留下最强牌、松画像带上更多诈唬」。
+   */
+  const style = Number(opts.styleWidth) || 1;
+  const f = t.f;
+  const k = f >= 1 ? Math.min(1.6, f) : 1 / Math.max(0.4, 1 / f);
+  /* 风格化后的目标席位宽度 */
+  const styleTarget = Math.max(1, Math.round(built.seatCombos * Math.min(1.6, Math.max(0.55, style))));
+  /* 候选类别：权重 = 图谱权重 × 结构修正（value 带满权重，bluff 带随 k 缩放） */
+  const cands = built.classes.map(c => ({
+    ...c,
+    w: c.weight >= 1 ? 1 : Math.min(1, 0.5 * k)
+  })).filter(c => c.w >= 0.02);
+  /* 按权重降序（同权重按组合数小优先），累计到目标宽度 */
+  cands.sort((a, b) => b.w - a.w || a.combos - b.combos);
+  const matrix = emptyMatrix();
+  let seat = 0, eff = 0;
+  const used = [];
+  for (const c of cands) {
+    if (seat >= styleTarget) break;
+    if (seat + c.combos > styleTarget) continue;    // 装不下 → 跳过，继续看更小的
+    matrix[c.i][c.j] = c.w;
+    seat += c.combos;
+    eff += c.combos * c.w;
+    used.push({ label: c.label, combos: c.combos, w: c.w, i: c.i, j: c.j });
+  }
+  if (!seat) return null;
+  /* V1.41：**显示口径与实际范围对齐** —— widthInfo.pct 现在代表「实际范围宽度」，
+   * 而不是旧链路里的「目标宽度」（旧链路下两者常常差好几个百分点，UI 会误导）。 */
+  const actualSeat = matrixToCombos(matrix, [], 0.02, TOTAL_COMBOS).length;
+  const actualPct = actualSeat / TOTAL_COMBOS * 100;
   return {
-    matrix, info, target: t, targetCombos, presetCombos,
-    actualCombos: matrixToCombos(matrix, [], 0.02, TOTAL_COMBOS).length
+    matrix, info,
+    target: { ...t, pct: actualPct, basePct: built.seatCombos / TOTAL_COMBOS * 100 },
+    targetCombos: actualSeat,
+    presetCombos: seat,
+    actualCombos: actualSeat,
+    effCombos: Math.round(eff),
+    classes: used,
+    profileKind: profKind,
+    approx: approx
   };
 }
 
@@ -706,37 +1031,99 @@ function call3betClassWeight(i, j, excluded, weights) {
   return w;
 }
 
-/** 目标方是否在「自己开池 → 对方 3bet → 自己只 call」的防守线上 */
-export function preflopCall3BetInfo(hand, side, decisionIndex = Infinity) {
+/**
+ * 目标方在翻前的「防守线」识别（统一入口）。
+ *
+ * V1.41：**重写**。旧实现只处理「开池 → 被 3bet → 只 call」这一种形态，
+ * 且把「目标方的第一个加注」当成开池，导致三类错误：
+ *   ① 目标方若是链上的第 2 次加注（实为 3bet），会被误当成开池 →
+ *      「跟 3bet 防守线」被套到真实的 3bet/4bet 场景上（实测 5bet 场景整条判错）；
+ *   ② 目标方开池→被 3bet→只 call→**对方再 4bet**→目标方只 call 时，
+ *      旧实现仍判成「跟 3bet 防守线」（17%），实际应是「跟 4bet 防守线」（约 3%）；
+ *   ③ 第三方先开池时，open/re 归属错位。
+ *
+ * 新实现按**加注链**判定：
+ *   · 目标方必须是全桌的**首次加注者**（开池方）；
+ *   · 之后目标方**只跟注、从未再加注**；
+ *   · 记录目标方最终面对的那次再加注的档位（3bet/4bet/5bet/6bet）。
+ *
+ * 返回 { tier, openerPos, aggressorPos, openAmountBB, raiseAmountBB }；
+ * tier = 目标方面对的再加注档位（3/4/5/6）。不构成防守线时返回 null。
+ */
+export function preflopDefenseInfo(hand, side, decisionIndex = Infinity) {
   const actions = (hand && hand.actions) || [];
   const target = String(side || 'villain').toLowerCase();
   const n = Math.max(0, Math.min(Number(decisionIndex) === Infinity ? actions.length : Number(decisionIndex), actions.length));
-  let open = null, re = null, called = false, reRaised = false;
-  let highest = Number(hand?.stakes?.sb) || 1;
+  /* 逐动作跟踪：chainIdx = 已发生的加注次数（链序号，0-based）。 */
+  let raiseCount = 0;
+  let openedByTarget = false;
+  let targetReRaised = false;
+  let lastAggressor = null;      // 目标方面对的最近一次「他人加注」
+  let lastAggressorAmt = 0;
+  let targetCalledAfter = false;  // 目标方在 lastAggressor 之后是否跟注过
+  let openAmt = 0;
   for (let i = 0; i < n; i++) {
     const a = actions[i];
     if (String(a.street).toUpperCase() !== 'PREFLOP') continue;
     const u = actorSide(hand, a);
     const amt = Number(a.amountBB) || 0;
     if (a.type === 'RAISE_TO' || a.type === 'ALLIN' || a.type === 'BET') {
-      if (amt <= highest + 1e-6) continue;
-      if (u === target && !open) open = { idx: i, amountBB: amt, actor: a.actor };
-      else if (u !== target && open && !re) re = { idx: i, amountBB: amt, side: u, actor: a.actor };
-      else if (u === target && re) reRaised = true;   // 目标方 4bet → 不是防守线
-      highest = amt;
-    } else if (a.type === 'CALL' && u === target && re) {
-      called = true;
+      raiseCount++;
+      if (u === target) {
+        if (raiseCount === 1) { openedByTarget = true; openAmt = amt; }
+        else targetReRaised = true;      // 目标方自己又加了 → 不是防守线
+      } else {
+        lastAggressor = { side: u, actor: a.actor, amountBB: amt, chainIdx: raiseCount };
+        lastAggressorAmt = amt;
+        targetCalledAfter = false;       // 新的一次加注，之前跟注过的不算
+      }
+    } else if (a.type === 'CALL' && u === target) {
+      if (lastAggressor) targetCalledAfter = true;
     }
   }
-  if (!open || !re || !called || reRaised) return null;
-  const reraiserPos = (re.side === 'other'
-    ? String(re.actor || '').toUpperCase()
-    : sidePos(hand, re.side)) || String(re.actor || '').toUpperCase();
+  if (!openedByTarget || targetReRaised) return null;
+  if (!lastAggressor) return null;
+  /* 目标方必须跟注了「最后一次面对的加注」才算防守线；
+   * 若之后又出现新加注且目标方未跟注 → 那是目标方**面对**更高档加注的决策点，
+   * 其范围是「面对该档位的继续范围」（即更高一档的防守线），由本函数按 tier 区分。 */
+  const tier = lastAggressor.chainIdx + 1;   // chainIdx 1 = 3bet → tier 3
+  if (tier < 3) return null;
+  /* 「对方再 4bet、目标方只跟注过 3bet」的情形：targetCalledAfter 为 false，
+   * 说明目标方尚未对 4bet 做出回应 —— 此时决策点正是目标方面对 4bet，
+   * 其范围 = 跟 4bet 防守线 → tier 应为 4（lastAggressor.chainIdx=3 → 4）。 */
+  const aggressorPos = (lastAggressor.side === 'other'
+    ? String(lastAggressor.actor || '').toUpperCase()
+    : sidePos(hand, lastAggressor.side)) || String(lastAggressor.actor || '').toUpperCase();
   return {
-    openerPos: sidePos(hand, target), reraiserPos,
-    openAmountBB: open.amountBB, reraiseAmountBB: re.amountBB,
-    callAmountBB: Math.max(0, re.amountBB - open.amountBB)
+    tier,
+    openerPos: sidePos(hand, target), aggressorPos,
+    openAmountBB: openAmt, raiseAmountBB: lastAggressorAmt,
+    targetCalledAfter
   };
+}
+
+/** 目标方是否在「自己开池 → 对方 3bet → 自己只 call」的防守线上 */
+export function preflopCall3BetInfo(hand, side, decisionIndex = Infinity) {
+  const d = preflopDefenseInfo(hand, side, decisionIndex);
+  if (!d || d.tier !== 3 || !d.targetCalledAfter) return null;
+  return {
+    openerPos: d.openerPos, reraiserPos: d.aggressorPos,
+    openAmountBB: d.openAmountBB, reraiseAmountBB: d.raiseAmountBB,
+    callAmountBB: Math.max(0, d.raiseAmountBB - d.openAmountBB)
+  };
+}
+
+/**
+ * 判断 actions[beforeIdx] 之前是否还没有过任何翻前加注（即该动作是否为全桌首次加注）。
+ * 翻前的连续 CALL 不算加注（limp 不改变「谁开池」的判定）。
+ */
+function chainIsEmpty(actions, beforeIdx) {
+  for (let i = 0; i < beforeIdx; i++) {
+    const a = actions[i];
+    if (String(a.street).toUpperCase() !== 'PREFLOP') continue;
+    if (a.type === 'RAISE_TO' || a.type === 'ALLIN' || a.type === 'BET') return false;
+  }
+  return true;
 }
 
 /** 某个类别标签的花色组合数（同花 4 / 口袋对 6 / 非同花 12） */
@@ -750,7 +1137,6 @@ function classComboCount(label) {
  *  （BTN>BB 节点图谱宽度 14.2%，锚点只给 12.9%，尾部类别被整段挤掉）。
  *  尺寸/深度/风格修正改为作用在图谱宽度上（结构修正只做小幅缩放）。 */
 export function targetCall3BetPct(info, opts = {}) {
-  const bb = Number(opts.bb) || 2;
   const styleWidth = Number(opts.styleWidth) || 1;
   const stackBB = Number(opts.stackBB) || 0;
   const profile = v3betProfile(info.openerPos, info.reraiserPos);
@@ -765,14 +1151,15 @@ export function targetCall3BetPct(info, opts = {}) {
   const seatPct = (cCombos + mixCombos) / TOTAL_COMBOS * 100;
   const effPct = (cCombos + mixCombos * 0.5) / TOTAL_COMBOS * 100;
   // 结构修正：3bet 尺寸越大 → 防守范围越紧；深度越大 → 范围略宽（隐含赔率）
-  const sizeF = stepF(CALL3BET_SIZE_F, (Number(info.reraiseAmountBB) || 0) / bb);
+  /* V1.41：单位修正 —— reraiseAmountBB 已是 BB 为单位，不再除以 stakes.bb。 */
+  const sizeF = stepF(CALL3BET_SIZE_F, Number(info.reraiseAmountBB) || 0);
   const depthF = stepF(STACK_F, stackBB);
   const f = sizeF * depthF;
   const pct = clamp(seatPct * f * styleWidth, CALL3BET_CLAMP[0], CALL3BET_CLAMP[1]);
   return {
     pct, basePct: seatPct, effPct, f, styleWidth,
     cCombos, mixCombos,
-    openRel: (info.openAmountBB || 0) / bb, raiseRel: (info.reraiseAmountBB || 0) / bb
+    openRel: Number(info.openAmountBB) || 0, raiseRel: Number(info.reraiseAmountBB) || 0
   };
 }
 
@@ -841,6 +1228,7 @@ export function buildCall3BetRangeMatrix(hand, decisionIndex = Infinity, opts = 
   /* 3) 兜底来源（图谱未列明的类别，沿用冷跟注图谱）—— 权重最低，
    *    且只在图谱宽度不足目标时才补入。 */
   const fallback = [];
+  /* 双向遍历 (i,j)：同花在 i>j 侧、非同花在 i<j 侧，两侧是不同类别（见冷跟注路径注释）。 */
   for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
     const lbl = classLabelOf(i, j);
     if (excluded.has(lbl)) continue;
@@ -1136,9 +1524,15 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
   const styleWidth = mode === 'exploit' ? archetypeWidth(opts.archetype, opts.intensity) : 1;
   const sizeOpts = { side: 'villain', styleWidth, stackBB: opts.stackBB };
   /* V1.37：派生优先级 —— 先判「开池 → 跟 3bet」防守线（否则会被误判成开池档、
-   * 保留 AA/KK/QQ/AK），再判纯加注方，最后判冷跟注方。三者互斥。 */
+   * 保留 AA/KK/QQ/AK），再判纯加注方，最后判冷跟注方。三者互斥。
+   * V1.41：中间插入「跟 4bet/5bet/6bet 防守线」—— 对手开池→被再加注→只 call 时，
+   * 其范围是「面对更高加注的继续范围」（极窄，AA/KK 级别），而非开池范围。 */
   let built = buildCall3BetRangeMatrix(hand, decisionIndex, sizeOpts);
   let kind = built ? 'call3bet' : null;
+  if (!built) {
+    built = buildHigherBetDefenseMatrix(hand, decisionIndex, sizeOpts);
+    if (built) kind = 'callhigher';
+  }
   if (!built) {
     built = buildPreflopRangeMatrix(hand, decisionIndex, sizeOpts);
     if (built) kind = 'raise';

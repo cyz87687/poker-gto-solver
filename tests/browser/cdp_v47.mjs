@@ -38,7 +38,7 @@ async function main() {
   for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/index.html`)).ok) break; } catch {} await sleep(300); }
 
   /* A. 静态源码核查 */
-  const appSrc = await fetch(`${base}/js/app.js?v=1.40.0`).then(r => r.text());
+  const appSrc = await fetch(`${base}/js/app.js?v=1.41.0`).then(r => r.text());
   ok('新增手动编辑记录与回填机制', /PRESERVE_ON_IMPORT/.test(appSrc) && /function applyManualEdits/.test(appSrc) && /saveManualEdits/.test(appSrc));
   ok('后手在保留清单内', /'stackBB', 'stackOverrideBB'/.test(appSrc));
   ok('导入后保留显式编辑', /const kept = applyManualEdits\(h, edits\)/.test(appSrc));
@@ -46,7 +46,7 @@ async function main() {
 
   const boot = async () => {
     await ev(`localStorage.clear()`);
-    await send('Page.navigate', { url: `${base}/index.html?v=1.40.0#/new` });
+    await send('Page.navigate', { url: `${base}/index.html?v=1.41.0#/new` });
     for (let i = 0; i < 150; i++) { if (await ev("document.readyState==='complete' && !!document.querySelector('#app')?.innerHTML.length")) break; await sleep(200); }
     await sleep(350);
   };

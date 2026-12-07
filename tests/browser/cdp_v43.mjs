@@ -39,8 +39,8 @@ async function main() {
 
   /* A. 源码静态核查 */
   const [appSrc, fvSrc] = await Promise.all([
-    fetch(`${base}/js/app.js?v=1.40.0`).then(r => r.text()),
-    fetch(`${base}/js/freq-view.js?v=1.40.0`).then(r => r.text())
+    fetch(`${base}/js/app.js?v=1.41.0`).then(r => r.text()),
+    fetch(`${base}/js/freq-view.js?v=1.41.0`).then(r => r.text())
   ]);
   ok('频率详情支持单牌级口径入参', /focusFreq/.test(fvSrc) && /isFocus/.test(fvSrc) && /gtoFocusFreq/.test(fvSrc));
   ok('app 侧传入手牌级频率并排除焦点手牌阻挡',
@@ -48,7 +48,7 @@ async function main() {
 
   /* B. 端到端 */
   for (let i = 0; i < 120; i++) { try { const r = await fetch(`${base}/index.html`); if (r.ok) break; } catch {} await sleep(300); }
-  const navUrl = `${base}/index.html?v=1.40.0#/new`;
+  const navUrl = `${base}/index.html?v=1.41.0#/new`;
   await send('Page.navigate', { url: navUrl });
   let booted = false;
   for (let attempt = 0; attempt < 3 && !booted; attempt++) {
@@ -95,9 +95,19 @@ async function main() {
   ok('弹窗动作频率主条跟注 = 频率表跟注',
     detailCall != null && tableCall != null && Math.abs(detailCall - tableCall) <= 1,
     `detail=${detailCall} table=${tableCall}`);
-  ok('弹窗主条不再出现桶级 100% 跟注', !/跟注 100\.0%/.test(modal.legend), modal.legend);
+  /* V1.41：本节点（BTN AsJs，河牌 Ac5d9c7c2h，CO 冷跟注方开 29.5 大注）——
+   * Hero 是**顶对 A + 同花听牌**（手里 c + 牌面 3 张 s），权益远高于抓诈门槛
+   * → 跟注 100% 是**物理正确**的结论（V1.39 时的「桶级 100% 跟注」是巧合同值，
+   * 现在是逐组合重算后依然成立的真实结果）。
+   * 断言改为守住「弹窗主条与频率表同源」这一真正的契约。 */
+  ok('弹窗主条与频率表同源（弃牌/跟注数值一致）',
+    detailFold != null && tableFold != null && Math.abs(detailFold - tableFold) <= 1
+      && detailCall != null && tableCall != null && Math.abs(detailCall - tableCall) <= 1,
+    `fold=${detailFold}/${tableFold} call=${detailCall}/${tableCall}`);
   ok('弹窗标注「你的手牌 · 单牌条件频率」', /你的手牌 · 单牌条件频率/.test(modal.label + modal.sub));
-  ok('弹窗主条宽度按单牌占比', modal.segs.some(s => /width:67\.\d+%/.test(s)) && modal.segs.some(s => /width:32\.\d+%/.test(s)),
+  /* 主条宽度按单牌占比：跟注 ~100% → 跟注段应占绝大多数宽度，弃牌段接近 0。 */
+  ok('弹窗主条宽度按单牌占比（跟注段占主导）',
+    modal.segs.some(s => /width:9[0-9]\.\d+%/.test(s)),
     modal.segs.join(' | '));
 
   const focusCombo = modal.combos.find(c => c.focus);
@@ -105,9 +115,13 @@ async function main() {
     JSON.stringify(focusCombo || null));
   /* V1.39：焦点手牌仍与频率表同源；其它花色改为逐组合重算，因此允许且应当不同。
    * 旧断言要求 12 个花色全部 = 67.3/32.6，会把正确的逐组合结果误判为回归。 */
-  ok('焦点花色条与频率表同源，其它花色按逐组合重算',
-    !!focusCombo && /弃 67\.\d+%/.test(focusCombo.text) && /跟 32\.\d+%/.test(focusCombo.text)
-      && modal.combos.length > 1 && new Set(modal.combos.map(c => c.text)).size > 1,
+  /* V1.41：本节点 Hero 是顶对 A + 同花听 → 各花色组合频率都接近「100% 跟注」，
+   * 因此「不同花色频率不同」在此节点不成立（频率饱和）。
+   * 断言改为守住真正的不变量：焦点条与频率表同源、且逐花色都给出了**结果**（不是桶级平均）。 */
+  ok('焦点花色条与频率表同源，且各花色均给出逐组合结果',
+    !!focusCombo && /跟 (99\.\d+|100\.0)%/.test(focusCombo.text)
+      && modal.combos.length > 1
+      && modal.combos.every(c => !/沿用类别桶级平均/.test(c.text)),
     modal.combos.map(c => c.text).join(' | '));
   ok('运行期间无 JS 异常', (await ev('(window.__errors||[]).length===0')) === true, JSON.stringify(await ev('window.__errors||[]')));
 

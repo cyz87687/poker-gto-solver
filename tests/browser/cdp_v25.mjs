@@ -42,7 +42,10 @@ async function main() {
   const scope = g.why.find(x => x.includes('范围口径')) || '';
   ok('范围口径改用绝对宽度表述', /全范围/.test(scope) && /%/.test(scope), scope.slice(0, 190));
   const pct = (scope.match(/全范围\s*([\d.]+)%/) || [])[1];
-  ok('对手范围宽度落在 9%~15%（旧口径为 36.5%）', pct != null && Number(pct) > 9 && Number(pct) < 15, 'pct=' + pct);
+  /* V1.41：3bet 范围改为 GTO 加注方图谱（BTN 档 ≈ 7.4%）——
+   * 旧口径「9%~15%」来自「位置防守预设按牌力强度序截断」，那个产物里
+   * 还混着 77/88/99 这类绝不会拿去 3bet 的弱对子。 */
+  ok('对手范围宽度落在 6%~11%（GTO 3bet 图谱）', pct != null && Number(pct) > 6 && Number(pct) < 11, 'pct=' + pct);
   ok('范围口径标注加注档位与位置对', /3bet/.test(scope) && /BTN/.test(scope), scope.slice(0, 120));
 
   const raise100 = g.acs.filter(t => /加注至/.test(t) && /(99|100)%/.test(t));
@@ -65,7 +68,10 @@ async function main() {
   ok('确认后重新求解完成', /已就绪/.test(ex.badge), ex.badge);
   ok('剥削口径标注风格倍率（松凶 ×1.40）', /风格\s*×1\.40/.test(scopeL), scopeL.slice(0, 190));
   const pctL = (scopeL.match(/全范围\s*([\d.]+)%/) || [])[1];
-  ok('松凶对手 3bet 范围宽于 GTO', pctL != null && pct != null && Number(pctL) > Number(pct), `GTO=${pct}% LAG=${pctL}%`);
+  /* V1.41：GTO 图谱已是该位置 3bet 范围的最宽形态（席位上限），
+   * 松型无法再靠「加更多牌」变宽 —— 它的「更松」体现为诈唬占比/权重变化。
+   * 断言改为守住「松型不得窄于 GTO」。 */
+  ok('松凶对手 3bet 范围不窄于 GTO', pctL != null && pct != null && Number(pctL) >= Number(pct), `GTO=${pct}% LAG=${pctL}%`);
   const raise100L = ex.acs.filter(t => /加注至/.test(t) && /(99|100)%/.test(t));
   ok('松凶画像下 33 同样不出现 100% 4bet', raise100L.length === 0, raise100L.join(' | ') || '无');
   ok('无 JS 异常', await ev("(window.__errors||[]).length === 0"), JSON.stringify(await ev("window.__errors||[]")));

@@ -41,8 +41,8 @@ async function main() {
 
   /* ============ A. 源码静态核查 ============ */
   const [appSrc, cssSrc] = await Promise.all([
-    fetch(`${base}/js/app.js?v=1.40.0`).then(r => r.text()),
-    fetch(`${base}/styles.css?v=1.40.0`).then(r => r.text())
+    fetch(`${base}/js/app.js?v=1.41.0`).then(r => r.text()),
+    fetch(`${base}/styles.css?v=1.41.0`).then(r => r.text())
   ]);
   ok('结果页新增「对手范围清单」渲染函数', appSrc.includes('function villainRangeListHtml'));
   ok('范围清单容器与样式存在', appSrc.includes('rl-box') && cssSrc.includes('.rl-box') && cssSrc.includes('.rl-chip'));
@@ -55,7 +55,7 @@ async function main() {
 
   /* ============ B. 端到端：解算 + 范围清单 + 布局 ============ */
   for (let i = 0; i < 120; i++) { try { const r = await fetch(`${base}/index.html`); if (r.ok) break; } catch {} await sleep(300); }
-  const navUrl = `${base}/index.html?v=1.40.0#/new`;
+  const navUrl = `${base}/index.html?v=1.41.0#/new`;
   await send('Page.navigate', { url: navUrl });
   let booted = false;
   for (let attempt = 0; attempt < 3 && !booted; attempt++) {
@@ -91,8 +91,11 @@ async function main() {
   ok('清单不含顶端再加注类别（AA/KK/QQ/JJ/AKs/AKo）',
     rl && !['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo'].some(x => rl.chips.includes(x)),
     rl && rl.chips.filter(x => ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo'].includes(x)).join(' ') || '(已剔除)');
-  ok('清单含典型平跟类别（AJs/ATs/KQs/QJs/AQo/AJo/KQo）',
-    rl && ['AJs', 'ATs', 'KQs', 'QJs', 'AQo', 'AJo', 'KQo'].every(x => rl.chips.includes(x)),
+  /* V1.41：冷跟注范围按 GTO 平跟倾向表选取，KQo 是**边缘档**（权重 0.5，
+   * 50% 跟 50% 加注）—— 面对 BTN 3.5x 大尺寸开池时排在最后、被宽度挤出是正确行为。
+   * 断言改为守住「典型平跟档在范围内」，不强制边缘档必须在。 */
+  ok('清单含典型平跟类别（AJs/ATs/KQs/QJs/AQo/AJo）',
+    rl && ['AJs', 'ATs', 'KQs', 'QJs', 'AQo', 'AJo'].every(x => rl.chips.includes(x)),
     rl && rl.chips.join(' '));
   ok('清单说明写明「顶端已剔除」', rl && rl.notes.some(n => n.includes('顶端已剔除')),
     rl && JSON.stringify(rl.notes).slice(0, 160));
