@@ -1,7 +1,7 @@
 /* freq-view.js —— V1.19 图形化频率展示（纯函数 / 无 DOM / 无副作用）
  * 设计目标：把求解结果里的频率按「宽度即数值」可视化，并支持点击下钻到花色组合。
  * 颜色沿用现有策略热力图口径：弃牌灰蓝、跟注蓝、加注红（红=进攻，与 A 股涨色同源）。 */
-import { RANKS, SUITS, SUIT_SYM } from './cards.js?v=1.38.0';
+import { RANKS, SUITS, SUIT_SYM } from './cards.js?v=1.39.0';
 
 export const FREQ_COLORS = {
   fold:  { solid: '#6b7787', soft: '#e8ecf3', fg: '#5a6678', letter: 'F', name: '弃牌' },
@@ -143,7 +143,7 @@ export function freqOverviewHtml(itemsRange, focusItems, opts = {}) {
 export function freqCellHtml(opts = {}) {
   const {
     label = '', cell, gtoCell, items, combos = [], focusCode = '', mode = 'gto', note = '',
-    focusFreq = null, gtoFocusFreq = null, isFocus = false
+    focusFreq = null, gtoFocusFreq = null, isFocus = false, comboStrategies = null
   } = opts;
   const single = isFocus && focusFreq ? focusFreq : null;
   const three = single || threeWayFromCell(cell);
@@ -166,17 +166,29 @@ export function freqCellHtml(opts = {}) {
     return o;
   }, { fold: 0, call: 0, raise: 0 }) : null;
   const comboCards = combos.map(code => {
-    const comboIsFocus = focusKey && comboKey(code) === focusKey;
-    const t = single ? three : (comboIsFocus && focusThreeFromItems ? focusThreeFromItems : bucketThree);
-    return `<div class="fd-combo${comboIsFocus ? ' is-focus' : ''}">
+    const key = comboKey(code);
+    const comboIsFocus = focusKey && key === focusKey;
+    /* V1.39：优先用逐组合重算结果。只有没有该组合（旧结果 / 翻前 / 被阻挡）时才回退桶级平均。 */
+    const perCombo = comboStrategies && comboStrategies[key] ? comboStrategies[key] : null;
+    /* V1.34 兼容：焦点格里只要某组合没有逐组合结果，就仍按焦点手牌级频率显示，
+     * 避免旧结果回退到桶级 100% 跟注造成倒挂；有逐组合结果时按各自组合显示。 */
+    const t = (single && (comboIsFocus || !perCombo)) ? three : (perCombo
+      ? { fold: clamp01(perCombo.fold), call: clamp01(perCombo.call), raise: clamp01(perCombo.raise) }
+      : (comboIsFocus && focusThreeFromItems ? focusThreeFromItems : bucketThree));
+    const detail = perCombo && Array.isArray(perCombo.actions)
+      ? perCombo.actions.map(a => `${escv(a.label || a.type)} ${pct(a.freq)}`).join('｜')
+      : '';
+    return `<div class="fd-combo${comboIsFocus ? ' is-focus' : ''}${perCombo ? ' is-solved' : ''}" title="${escv(detail || '该组合沿用类别桶级平均')}">
       <div class="fd-combo-hd"><span class="fd-cards">${comboLabel(code)}</span>${comboIsFocus ? '<em class="fd-tag">你的手牌</em>' : ''}</div>
       ${miniBar(t)}
       <div class="fd-combo-vals"><span>弃 ${pct(t.fold)}</span><span>跟 ${pct(t.call)}</span><span>加 ${pct(t.raise)}</span></div>
     </div>`;
   }).join('') || '<div class="empty tiny">该类别的花色组合均被公共牌阻挡</div>';
   const defaultNote = single
-    ? '这一格是你的手牌所在的类别格：上方主条与「你的手牌」花色条均按单牌级条件频率统计，与下方频率表完全一致；同类别其它花色仍按桶级平均，仅供对照。'
-    : '同一种手牌类别的不同花色牌力等价，故类别聚合频率相同；被公共牌阻挡的组合不会列出。若点开的是你的手牌所在格，则整格改用单牌级频率，与频率表一致。';
+    ? '这一格是你的手牌所在的类别格：上方主条与「你的手牌」花色条按单牌级条件频率统计，与下方频率表完全一致；每个花色组合都按它在这张牌面上的实际成牌、阻挡与对手响应单独重算。'
+    : (comboStrategies
+      ? '每个花色组合都按它在这张牌面上的实际成牌、阻挡与对手响应单独重算；悬停可看该组合的逐动作频率。被公共牌阻挡的组合不会列出。'
+      : '该结果没有逐组合数据：同一种手牌类别的不同花色沿用类别桶级平均；被公共牌阻挡的组合不会列出。重新求解后可按花色单独解算。');
   return `<div class="freq-detail">
     <div class="fd-hd"><div><div class="fd-title">${escv(label)} <span class="tiny muted">频率详情</span></div>
       <div class="fd-sub">${escv(mode === 'exploit' ? '剥削路线' : 'GTO 均衡')} · ${escv(scope)} · 主策略 <b style="color:${main.fg}">${escv(main.name)} ${pct(three[topKind])}</b>${pure ? '（纯策略）' : '（混合）'}</div></div>

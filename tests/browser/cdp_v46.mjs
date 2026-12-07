@@ -40,8 +40,8 @@ async function main() {
 
   /* A. 源码静态核查 */
   const [raSrc, scSrc] = await Promise.all([
-    fetch(`${base}/js/range-by-action.js?v=1.38.0`).then(r => r.text()),
-    fetch(`${base}/js/solver-core.js?v=1.38.0`).then(r => r.text())
+    fetch(`${base}/js/range-by-action.js?v=1.39.0`).then(r => r.text()),
+    fetch(`${base}/js/solver-core.js?v=1.39.0`).then(r => r.text())
   ]);
   ok('范围层新增跟3bet防守线识别', /export function preflopCall3BetInfo/.test(raSrc) && /export function buildCall3BetRangeMatrix/.test(raSrc));
   ok('派生优先级：call3bet 先于纯开池档', raSrc.indexOf('buildCall3BetRangeMatrix(hand, decisionIndex, sizeOpts)') < raSrc.indexOf('buildPreflopRangeMatrix(hand, decisionIndex, sizeOpts)'));
@@ -51,7 +51,7 @@ async function main() {
   ok('河牌口径仍保留', /riverFullRange = board\.length >= 5/.test(scSrc));
 
   /* B. 端到端 */
-  const navUrl = `${base}/index.html?v=1.38.0#/new`;
+  const navUrl = `${base}/index.html?v=1.39.0#/new`;
   await send('Page.navigate', { url: navUrl });
   let booted = false;
   for (let attempt = 0; attempt < 3 && !booted; attempt++) {

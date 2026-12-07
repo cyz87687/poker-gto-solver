@@ -2154,9 +2154,14 @@ console.log('\n[44] V1.37 跟3bet防守范围 + 转牌专属条件化');
     return a === b ? a + b : (c[0] % 13 > c[1] % 13 ? a + b + 's' : a + b + 'o');
   };
   const labels = combos.map(lab);
-  const top4 = ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo', 'AQs', 'AQo', 'AJs', 'AJo', 'KQs', 'KQo'];
-  ok('[V1.37] 顶端 4bet 段全部剔除（AA/KK/QQ/JJ/AK/AQ/KQ）',
-    top4.every(x => !labels.includes(x)), labels.filter(x => top4.includes(x)).join(' '));
+  // V1.39：KQs 不该归入 4bet 段（UTG vs SB 3bet 为 100% call），KQo 属早期位弃牌段。
+  const top4 = ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo', 'AQs', 'AQo', 'AJs', 'AJo'];
+  const earlyFold = ['KQo'];
+  ok('[V1.37/V1.39] 顶端 4bet 段 + 早期位 KQo 弃牌段均不在跟 3bet 平跟范围',
+    top4.every(x => !labels.includes(x)) && earlyFold.every(x => !labels.includes(x)),
+    labels.filter(x => top4.concat(earlyFold).includes(x)).join(' '));
+  ok('[V1.39] KQs 不被误剔除（UTG vs SB 3bet 的 GTO 节点为跟注）',
+    labels.includes('KQs'), labels.filter(x => x.startsWith('KQ')).join(' '));
   ok('[V1.37] 防守范围约 8~12% 全范围', combos.length >= 80 && combos.length <= 160, combos.length + ' 组合');
 
   const req37 = {
@@ -2199,6 +2204,72 @@ console.log('\n[44] V1.37 跟3bet防守范围 + 转牌专属条件化');
   ok('[V1.37] 河牌仍用原有条件化口径（未被转牌分支覆盖）',
     /两对及以上/.test((rRiver.focus && rRiver.focus.conditional?.betRule) || ''),
     rRiver.focus && rRiver.focus.conditional?.betRule);
+}
+
+/* ==================== [V1.39] 决策教学 / 逐花色组合频率 / KQ 范围 ==================== */
+{
+  // ① 任何节点都生成决策教学：翻前面对 3bet 也必须有完整动作原因。
+  const reqPre = {
+    board: [], heroCards: [parseCard('Ac'), parseCard('Kd')], villainCards: [], deadCards: [],
+    heroRange: presetMatrix('co'), villainRange: presetMatrix('utg'),
+    pot: 18.5, stack: 187.5, facingBet: 8.5, heroOOP: true, oppChecked: false,
+    sizes: [0.5, 1], mode: 'gto', preset: 'fast', iterations: 1500,
+    decisionNode: 'PREFLOP|HERO'
+  };
+  const rPre = solveCore(reqPre, () => {});
+  ok('[V1.39] 翻前求解也生成 decisionLesson（不再只有河牌教学）',
+    !!rPre.decisionLesson && Array.isArray(rPre.decisionLesson.rows) && rPre.decisionLesson.rows.length > 0,
+    rPre.decisionLesson ? rPre.decisionLesson.rows.length + ' 个动作' : '无');
+  ok('[V1.39] 每个动作都有模型给出的均衡原因（含 0% 动作）',
+    !!rPre.decisionLesson && rPre.decisionLesson.rows.every(x => typeof x.reason === 'string' && x.reason.length > 8),
+    rPre.decisionLesson ? rPre.decisionLesson.rows.map(x => x.freq.toFixed(2)).join(' ') : '');
+  ok('[V1.39] 河牌专属 lesson 仍保持原触发条件（翻前为 null）', rPre.lesson === null, String(rPre.lesson));
+
+  // ② 逐花色组合：同一手牌类别的不同花色必须有各自的重算结果。
+  const reqRiver = {
+    ...reqPre,
+    board: [parseCard('Ad'), parseCard('9h'), parseCard('6s'), parseCard('Td'), parseCard('2c')],
+    heroCards: [parseCard('Kc'), parseCard('4d')],
+    heroRange: presetMatrix('btn'), villainRange: presetMatrix('bb'),
+    pot: 97.5, stack: 87.5, facingBet: 39.1, sizes: [0.5, 1, 2],
+    decisionNode: 'RIVER|HERO', iterations: 3000
+  };
+  const rR39 = solveCore(reqRiver, () => {});
+  const cs = rR39.heatmap && rR39.heatmap.comboStrategy;
+  const ckeys = cs && Object.keys(cs) || [];
+  ok('[V1.39] 输出逐组合策略表（非仅类别桶平均）', ckeys.length > 20, ckeys.length + ' 组合');
+  const sigs = new Set(ckeys.map(k => `${cs[k].fold}|${cs[k].call}|${cs[k].raise}`));
+  ok('[V1.39] 不同花色组合出现不同频率（逐组合重算生效）', sigs.size > 1, sigs.size + ' 种频率');
+  const focusKey = comboKey(rR39.focus.cards.join(''));
+  ok('[V1.39] 焦点手牌的逐组合结果与频率表同源',
+    !!cs && !!cs[focusKey] && Math.abs(cs[focusKey].fold + cs[focusKey].call + cs[focusKey].raise - 1) < 0.002,
+    focusKey + ' ' + JSON.stringify(cs && cs[focusKey]));
+  const cellHtml = freqCellHtml({
+    label: 'K4o', cell: { fold: 0.5, call: 0.5, raise: 0, mix: true, n: 12 },
+    items: [], combos: ['4dKc', '4cKc', '4hKc'], comboStrategies: cs
+  });
+  ok('[V1.39] 频率详情文案说明按花色单独重算', /每个花色组合都按它/.test(cellHtml), cellHtml.slice(0, 80));
+
+  // ③ 本手牌谱：UTG 跟 SB 3bet，KQo 被排除的原因是早期位弃牌段，不是 4bet 段。
+  const HH39 = [
+    '# PokerGTO HH v1', 'Game: NLHE', 'Stakes: SB=1 BB=2', 'Table: 6max',
+    'Hero: SB [AcKd]', 'Stacks: Hero=200 Villain=200 (BB)',
+    'Preflop:  UTG raise 4.0, SB raise 12.5, UTG call 8.5'
+  ].join('\n');
+  const h39 = parseHH(HH39).hand;
+  const rr39 = rangesForDecision(h39, h39.actions.length, { mode: 'gto', stackBB: 200 });
+  ok('[V1.39] UTG 跟 3bet 范围把 KQo 标为早期位弃牌段',
+    !!rr39.widthInfo && (rr39.widthInfo.excludedFold || []).includes('KQo'),
+    JSON.stringify(rr39.widthInfo && rr39.widthInfo.excludedFold));
+  ok('[V1.39] KQo 不在 4bet 段清单里（原因归类修正）',
+    !!rr39.widthInfo && !(rr39.widthInfo.excludedTop || []).includes('KQo'),
+    JSON.stringify(rr39.widthInfo && rr39.widthInfo.excludedTop));
+  const l39 = matrixToCombos(rr39.villain, [], 0.02, TOTAL_COMBOS).map(c => {
+    const a = RANKS[c[0] % 13], b = RANKS[c[1] % 13];
+    return a === b ? a + b : (c[0] % 13 > c[1] % 13 ? a + b + 's' : a + b + 'o');
+  });
+  ok('[V1.39] 本牌谱对手范围含 KQs、不含 KQo', l39.includes('KQs') && !l39.includes('KQo'),
+    l39.filter(x => x.startsWith('KQ')).join(' ') || '无 KQ');
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);

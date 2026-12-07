@@ -39,8 +39,8 @@ async function main() {
 
   /* A. 源码静态核查 */
   const [appSrc, fvSrc] = await Promise.all([
-    fetch(`${base}/js/app.js?v=1.38.0`).then(r => r.text()),
-    fetch(`${base}/js/freq-view.js?v=1.38.0`).then(r => r.text())
+    fetch(`${base}/js/app.js?v=1.39.0`).then(r => r.text()),
+    fetch(`${base}/js/freq-view.js?v=1.39.0`).then(r => r.text())
   ]);
   ok('频率详情支持单牌级口径入参', /focusFreq/.test(fvSrc) && /isFocus/.test(fvSrc) && /gtoFocusFreq/.test(fvSrc));
   ok('app 侧传入手牌级频率并排除焦点手牌阻挡',
@@ -48,7 +48,7 @@ async function main() {
 
   /* B. 端到端 */
   for (let i = 0; i < 120; i++) { try { const r = await fetch(`${base}/index.html`); if (r.ok) break; } catch {} await sleep(300); }
-  const navUrl = `${base}/index.html?v=1.38.0#/new`;
+  const navUrl = `${base}/index.html?v=1.39.0#/new`;
   await send('Page.navigate', { url: navUrl });
   let booted = false;
   for (let attempt = 0; attempt < 3 && !booted; attempt++) {
@@ -103,8 +103,11 @@ async function main() {
   const focusCombo = modal.combos.find(c => c.focus);
   ok('焦点手牌 AsJs 出现在花色列表且被高亮', !!focusCombo && /A♠J♠/.test(focusCombo.text),
     JSON.stringify(focusCombo || null));
-  ok('全部花色条与单牌级同源（无桶级 40.0% 倒挂）',
-    modal.combos.length > 0 && modal.combos.every(c => /弃 67\.\d+%/.test(c.text) && /跟 32\.\d+%/.test(c.text)),
+  /* V1.39：焦点手牌仍与频率表同源；其它花色改为逐组合重算，因此允许且应当不同。
+   * 旧断言要求 12 个花色全部 = 67.3/32.6，会把正确的逐组合结果误判为回归。 */
+  ok('焦点花色条与频率表同源，其它花色按逐组合重算',
+    !!focusCombo && /弃 67\.\d+%/.test(focusCombo.text) && /跟 32\.\d+%/.test(focusCombo.text)
+      && modal.combos.length > 1 && new Set(modal.combos.map(c => c.text)).size > 1,
     modal.combos.map(c => c.text).join(' | '));
   ok('运行期间无 JS 异常', (await ev('(window.__errors||[]).length===0')) === true, JSON.stringify(await ev('window.__errors||[]')));
 

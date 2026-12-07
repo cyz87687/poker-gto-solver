@@ -59,8 +59,8 @@ async function main() {
     stratLegend: document.querySelector('#heatHero .strat-legend')?.textContent||'',
     focusRing: document.querySelectorAll('#heatHero .strat-grid .cell[style*="outline"]').length
   })`);
-  ok('教学块标题正确', /河牌决策教学/.test(d.lessonTitle), d.lessonTitle);
-  ok('教学四段齐全（赔率/MDF/拆解/画像调整）', d.lessonSecs.length === 4, 'secs=' + d.lessonSecs.length);
+  ok('教学块标题正确', /决策教学/.test(d.lessonTitle), d.lessonTitle);
+  ok('教学五段齐全（赔率/MDF/拆解/画像调整/均衡原因）', d.lessonSecs.length >= 5, 'secs=' + d.lessonSecs.length);
   ok('教学展示抓诈门槛 28.6%', d.lessonSecs.some(s => /28\.6%/.test(s)), (d.lessonSecs[0]||'').slice(0,140));
   // V1.30：教学卡改口语化，第②段标题由「为什么 GTO 高频跟注（MDF）」改为「为什么不能见注就弃」，
   // 但 MDF 概念与「弃太多会被打劫」的因果必须保留 —— 断言改查这两点。

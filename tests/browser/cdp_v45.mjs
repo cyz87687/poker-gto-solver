@@ -38,12 +38,12 @@ async function main() {
   await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__errors=[];window.addEventListener("error",e=>window.__errors.push(String(e.message)));' });
   const base = `http://127.0.0.1:${PORT}`;
   for (let i = 0; i < 120; i++) { try { const r = await fetch(`${base}/index.html`); if (r.ok) break; } catch {} await sleep(300); }
-  const navUrl = `${base}/index.html?v=1.38.0#/new`;
+  const navUrl = `${base}/index.html?v=1.39.0#/new`;
 
   /* ============ A. 源码静态核查 ============ */
   const [appSrc, cssSrc] = await Promise.all([
-    fetch(`${base}/js/app.js?v=1.38.0`).then(r => r.text()),
-    fetch(`${base}/styles.css?v=1.38.0`).then(r => r.text())
+    fetch(`${base}/js/app.js?v=1.39.0`).then(r => r.text()),
+    fetch(`${base}/styles.css?v=1.39.0`).then(r => r.text())
   ]);
   ok('结论前置卡函数存在且在 tabs 之后插入', appSrc.includes('function verdictBriefHtml') && /verdictBriefHtml\(shown\)/.test(appSrc));
   ok('云端面板不再展示 st.origin 内网地址', appSrc.includes('当前环境不支持云端同步') && !/当前访问域名 <span class="mono">\$\{esc\(st\.origin\)/.test(appSrc));
@@ -68,7 +68,7 @@ async function main() {
     }
     if (!booted) await sleep(900);
   }
-  ok('页面正常加载且引用 V1.38.0', booted === true && (await ev(`(document.querySelector('script[src*="app.js"]')?.src||'').includes('v=1.38.0')`)) === true);
+  ok('页面正常加载且引用 V1.39.0', booted === true && (await ev(`(document.querySelector('script[src*="app.js"]')?.src||'').includes('v=1.39.0')`)) === true);
 
   /* B1. 统计页：云端面板去重 + 空数据折叠 */
   await ev(`location.hash='#/stats'; true`); await sleep(700);

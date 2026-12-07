@@ -1,22 +1,22 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.38.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.39.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.38.0';
+} from './hand.js?v=1.39.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.38.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.38.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.38.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.38.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.38.0';
-import { rangesForDecision } from './range-by-action.js?v=1.38.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.38.0';
+} from './db.js?v=1.39.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.39.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.39.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.39.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.39.0';
+import { rangesForDecision } from './range-by-action.js?v=1.39.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.39.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -123,7 +123,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.38.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.39.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -784,23 +784,25 @@ function liveWhyHtml(r, req, actsIn = null) {
  * 教学卡内保留原结论条（既有回归依赖），这里只做精简摘要 + 一键展开。
  */
 function verdictBriefHtml(r) {
+  const D = r && r.decisionLesson;
   const L = r && r.lesson;
-  if (!L) return '';
+  if (!D && !L) return '';
   const TYPE_CN = { FOLD: '弃牌', CHECK: '过牌', CALL: '跟注', BET: '下注', RAISE: '加注', ALLIN: '全下' };
-  const fstrat = (r.focus && Array.isArray(r.focus.strategy)) ? r.focus.strategy : [];
-  const acts = (Array.isArray(r.actions) ? r.actions : []).filter(a => a && (a.freq || 0) > 0);
-  const pick = (fstrat.length ? fstrat : acts).filter(a => a && (a.freq || 0) > 0);
-  const top = pick.slice().sort((a, b) => (b.freq || 0) - (a.freq || 0))[0] || null;
-  const word = top ? (TYPE_CN[String(top.type).toUpperCase()] || top.label || top.type) : (L.bluffCatchOk ? '跟注' : '弃牌');
-  const freq = top ? Math.round((top.freq || 0) * 100) : null;
-  const isFold = String(top ? top.type : '').toUpperCase() === 'FOLD' || (!top && !L.bluffCatchOk);
-  const eq = L.heroEquity != null ? (L.heroEquity * 100).toFixed(1) : '—';
-  const need = (L.needPct * 100).toFixed(1);
-  const gap = Math.abs((L.heroEquity != null ? L.heroEquity : 0) - (L.needPct || 0)) * 100;
-  const verdict = L.bluffCatchOk
-    ? `赢面 <b>${eq}%</b>，回本线 ${need}% —— 赢面够，跟注长期划算`
-    : `赢面 <b>${eq}%</b>，回本线 ${need}% —— 赢面不够，跟注长期亏`;
-  const edge = gap < 2.5
+  const rows = D && Array.isArray(D.rows) ? D.rows.slice() : [];
+  const top = rows.sort((a, b) => (b.freq || 0) - (a.freq || 0))[0] || null;
+  const word = top ? (TYPE_CN[String(top.type).toUpperCase()] || top.label || top.type) : (L && L.bluffCatchOk ? '跟注' : '弃牌');
+  const freq = top && top.freq != null ? Math.round((top.freq || 0) * 100) : null;
+  const isFold = String(top ? top.type : '').toUpperCase() === 'FOLD' || (!top && !(L && L.bluffCatchOk));
+  const need = D && D.needPct != null ? D.needPct : (L && L.needPct);
+  const eq = D && D.equity != null ? D.equity : (L && L.heroEquity);
+  const ok = D && D.bluffCatchOk != null ? D.bluffCatchOk : (L && L.bluffCatchOk);
+  const verdict = (need != null && eq != null)
+    ? (ok
+      ? `赢面 <b>${(eq * 100).toFixed(1)}%</b>，回本线 ${(need * 100).toFixed(1)}% —— 赢面够，跟注长期划算`
+      : `赢面 <b>${(eq * 100).toFixed(1)}%</b>，回本线 ${(need * 100).toFixed(1)}% —— 赢面不够，跟注长期亏`)
+    : `当前节点推荐 <b>${esc(word)}</b>${top && top.ev != null ? ` · ${top.evScope === 'hand' ? '手牌级' : '全范围'} EV ${fmt(top.ev, 2)} BB` : ''}`;
+  const gap = need != null && eq != null ? Math.abs(eq - need) * 100 : 0;
+  const edge = gap > 0 && gap < 2.5
     ? `<div class="vc-edge">注意：只差 ${gap.toFixed(1)} 个百分点，属临界情形 —— 模型有百分之几误差，这一手不宜当成定论。</div>`
     : '';
   const node = esc(String(r.decisionNode || '').split('|').slice(0, 2).join(' · ') || '当前决策点');
@@ -811,98 +813,147 @@ function verdictBriefHtml(r) {
       <span class="v-why">${verdict}${freq != null ? ` · 这手牌推荐频率 <b>${freq}%</b>` : ''}</span>
     </div>
     ${edge}
-    <div class="tiny muted" style="margin-top:6px">频率按你这手牌的条件策略；下方动作频率表与热力图焦点格同口径。拆解含底池赔率、对手范围与换对手怎么调。</div>
+    <div class="tiny muted" style="margin-top:6px">频率按你这手牌的条件策略；下方动作频率表与热力图焦点格同口径。拆解含底池赔率、对手范围与每个动作（含 0%）的均衡原因。</div>
   </div>`;
 }
-function riverLessonHtml(r) {
-  const L = r && r.lesson;
-  if (!L) {
-    // 仅在河牌面对下注时提供决策教学；其他节点给出明确指引，避免误以为功能缺失。
-    return `<div class="river-lesson lesson-empty"><div class="lesson-hd">河牌决策教学<span class="pill">仅河牌提供</span></div>`
-      + `<div class="lesson-sec"><div class="tiny muted">本局教学（价值/诈唬组合拆解、抓诈赔率、TAG/LAG 调整）仅在<b>河牌面对下注</b>的决策点生成；当前决策点不满足条件。`
-      + `可展开上方的「行动回放与决策点」，点击河牌那一步重新求解，即可看到完整教学。</div></div></div>`;
+/* V1.39 决策教学：任何已求解节点都生成，不再限定河牌面对下注。
+ * 河牌面对下注时保留原有四段拆解（赔率 / MDF / 价值诈唬 / 画像调整），
+ * 其余节点用同一求解结果给出对应解释；第 ⑤ 段统一解释每个动作（含 0%）为何被均衡选中或舍弃。 */
+function decisionLessonHtml(r) {
+  const D = r && r.decisionLesson ? r.decisionLesson : null;
+  const L = D && D.river ? D.river : (r && r.lesson);
+  if (!D && !L) {
+    return `<div class="river-lesson lesson-empty"><div class="lesson-hd">决策教学<span class="pill">暂无结果</span></div>`
+      + `<div class="lesson-sec"><div class="tiny muted">当前任务没有可解读的求解结果。重新求解后即可生成决策教学。</div></div></div>`;
   }
   const pct1 = v => (v * 100).toFixed(1);
-  const eqPct = L.heroEquity != null ? pct1(L.heroEquity) : '—';
-  const needPct = pct1(L.needPct);
-  const mdfPct = pct1(L.mdf);
-  const potAll = Math.round((L.pot + L.bet) * 10) / 10;
-  const odds = L.bet > 0 ? L.pot / L.bet : 0;
-  // V1.28：同显起手牌类别与当前牌面的实际成牌牌力，避免 J2s/Q6s 被误读成垃圾牌。
-  const fmtGroup = g => `<span class="lesson-combo" title="${esc(g.madeHand || g.label)} · 权益 ${(g.eq * 100).toFixed(1)}% · 例 ${esc((g.examples || []).join(' '))}">${esc(g.label)}${g.madeHand ? `<b class="made-tag">${esc(g.madeHand)}</b>` : ''}<em>${g.combos}</em></span>`;
-  const valueHtml = L.value.slice(0, 8).map(fmtGroup).join('');
-  const bluffHtml = L.bluff.slice(0, 8).map(fmtGroup).join('') || '<span class="tiny muted">他这手基本不诈唬，全是真货</span>';
-  // V1.18.1：这里的权益必须是对「对手下注范围」的权益，不是对全范围。
-  // 剥削档下注范围被极化收窄，全范围权益会虚高（如 TAG 全范围 35% 但对下注范围仅 2.6%）。
-  const allPct = L.heroEquityAllRange != null ? (L.heroEquityAllRange * 100).toFixed(1) : null;
-  const scopeNote = (allPct != null && Math.abs(L.heroEquityAllRange - L.heroEquity) > 0.03)
-    ? `另外提醒一句：要是拿他<b>全部</b>可能的手牌来算，赢面有 ${allPct}%；可他那些垃圾牌早就扔了，现在<b>只拿筛剩下的这部分在打</b>，所以只能按 ${eqPct}% 这个更低的数做决策。`
-    : '';
-  // 结论：优先取「这手牌自己的策略」（focus.strategy，手牌级条件频率），
-  // 而不是根节点全范围平均频率 —— 后者是 10 档抽象下的范围均值（实测 50%），
-  // 跟本卡下面的「赢面 30.8%」不是同一个主体，摆在一起会自相矛盾。
-  // 同理不显示 EV：root 的 ev 来自桶级权益矩阵，与手牌级精确赢面口径不同，
-  // 用户拿 0.308×103−29.5 一算就对不上（实测差 13 BB 量级）。EV 明细留在结果页动作表。
   const TYPE_CN = { FOLD: '弃牌', CHECK: '过牌', CALL: '跟注', BET: '下注', RAISE: '加注', ALLIN: '全下' };
-  const fstrat = (r.focus && Array.isArray(r.focus.strategy)) ? r.focus.strategy : [];
-  const acts = (Array.isArray(r.actions) ? r.actions : []).filter(a => a && (a.freq || 0) > 0);
-  const pick = (fstrat.length ? fstrat : acts).filter(a => a && (a.freq || 0) > 0);
-  const top = pick.slice().sort((a, b) => (b.freq || 0) - (a.freq || 0))[0] || null;
-  const topWord = top ? (TYPE_CN[String(top.type).toUpperCase()] || top.label || top.type) : (L.bluffCatchOk ? '跟注' : '弃牌');
-  const topFreq = top ? Math.round((top.freq || 0) * 100) : null;
-  const isFold = String(top ? top.type : '').toUpperCase() === 'FOLD' || (!top && !L.bluffCatchOk);
-  const whyLine = L.bluffCatchOk
-    ? `你能赢 <b>${eqPct}%</b>，只要 ${needPct}% 就不亏 —— 赢面够，跟注长期是赚的`
-    : `你只能赢 <b>${eqPct}%</b>，要 ${needPct}% 才回本 —— 赢面不够，跟注长期是亏的`;
-  /* V1.32：赢面与门槛只差零点几个百分点时，明确标注「临界」——
-   * 模型本身有 ±3~5pp 噪声，这种手牌不该用「弃/跟」这种确定性口吻下结论。 */
-  const edgeGap = Math.abs((L.heroEquity != null ? L.heroEquity : 0) - (L.needPct || 0)) * 100;
-  const edgeNote = edgeGap < 2.5
-    ? `注意：你的赢面与回本线只差 <b>${edgeGap.toFixed(1)}</b> 个百分点，属于临界情形 —— 模型本身有百分之几的误差，这一手「跟还是弃」不宜当成定论，实盘按牌桌体感调整。`
+  const rows = D && Array.isArray(D.rows) && D.rows.length ? D.rows.slice() : (() => {
+    const fs = (r.focus && Array.isArray(r.focus.strategy)) ? r.focus.strategy : [];
+    return fs.map((s, i) => ({ i, type: s.type, label: s.label, freq: s.freq, ev: null, evScope: 'range', reason: '' }));
+  })();
+  const top = rows.slice().sort((a, b) => (b.freq || 0) - (a.freq || 0))[0] || null;
+  const topWord = top ? (TYPE_CN[String(top.type).toUpperCase()] || top.label || top.type) : (L && L.bluffCatchOk ? '跟注' : '弃牌');
+  const topFreq = top && top.freq != null ? Math.round((top.freq || 0) * 100) : null;
+  const isFold = String(top ? top.type : '').toUpperCase() === 'FOLD' || (!top && !(L && L.bluffCatchOk));
+  const needPct = D && D.needPct != null ? pct1(D.needPct) : (L ? pct1(L.needPct) : null);
+  const eqPct = D && D.equity != null ? pct1(D.equity) : (L && L.heroEquity != null ? pct1(L.heroEquity) : null);
+  const whyLine = (needPct && eqPct)
+    ? ((D && D.bluffCatchOk != null ? D.bluffCatchOk : (L && L.bluffCatchOk))
+      ? `你能赢 <b>${eqPct}%</b>，只要 ${needPct}% 就不亏 —— 赢面够，跟注长期是赚的`
+      : `你只能赢 <b>${eqPct}%</b>，要 ${needPct}% 才回本 —— 赢面不够，跟注长期是亏的`)
+    : `本节点主推 <b>${esc(topWord)}</b>，这手牌推荐频率 <b>${topFreq != null ? topFreq + '%' : '—'}</b>；具体理由看第 ⑤ 段。`;
+  const gapRaw = D && D.needPct != null && D.equity != null ? Math.abs(D.equity - D.needPct) * 100
+    : (L && L.heroEquity != null ? Math.abs(L.heroEquity - (L.needPct || 0)) * 100 : 0);
+  const edgeNote = gapRaw > 0 && gapRaw < 2.5
+    ? `注意：你的赢面与回本线只差 <b>${gapRaw.toFixed(1)}</b> 个百分点，属于临界情形 —— 模型本身有百分之几的误差，这一手不宜当成定论，实盘按牌桌体感调整。`
     : '';
-  const mdfLine = `他这一注是在「卖保险」：只要你一被下注就弃，他手里哪怕 7-2 这种最烂的牌，推出来也能白捡一个底池 —— 你会被反复打劫。`
-    + `所以数学上你必须至少留 <b>${mdfPct}%</b> 的牌继续打，这个下限叫最低防守频率（MDF）。`
-    + `<span class="muted">注意：${mdfPct}% 说的是「整副牌里该留多少」，不是「这一手该不该跟」；这一手只看第 ① 条。</span>`;
-  const streetNote = L.streetSteps > 0
-    ? `而且这手已经<b>一路加注打到河牌</b>：能跟到底还敢下注的牌，是被反复筛过的 —— 假货越筛越少，他这一注里诈唬只占 <b>${L.betTotalCombos ? ((L.bluffCombos / L.betTotalCombos) * 100).toFixed(1) : (L.bluffFrac * 100).toFixed(1)}%</b>，所以抓诈要比翻牌时更谨慎。`
-    : '';
+
+  /* ① 赔率：河牌下注沿用原口径；无下注节点说明“主动下注”的账。 */
+  let oddsSec = '';
+  if (L) {
+    const potAll = Math.round((L.pot + L.bet) * 10) / 10;
+    const odds = L.bet > 0 ? L.pot / L.bet : 0;
+    const allPct = L.heroEquityAllRange != null ? (L.heroEquityAllRange * 100).toFixed(1) : null;
+    const scopeNote = (allPct != null && L.heroEquity != null && Math.abs(L.heroEquityAllRange - L.heroEquity) > 0.03)
+      ? `另外提醒一句：要是拿他<b>全部</b>可能的手牌来算，赢面有 ${allPct}%；可他那些垃圾牌早就扔了，现在<b>只拿筛剩下的这部分在打</b>，所以只能按 ${eqPct}% 这个更低的数做决策。`
+      : '';
+    oddsSec = `<div>桌上堆着 <b>${fmt(L.pot, 1)}</b> BB —— 这个数<b>已经包含</b>他刚推进来的 ${fmt(L.bet, 1)} BB。你再放 <b>${fmt(L.bet, 1)}</b> BB 进去就能开牌，开完锅里一共 <b>${fmt(potAll, 1)}</b> BB。</div>
+      <div>说白了就是：<b>花 ${fmt(L.bet, 1)} 抢 ${fmt(L.pot, 1)}</b>。赢一把净进 ${fmt(L.pot, 1)}，输一把亏 ${fmt(L.bet, 1)} —— 赢 1 把能抵 ${odds.toFixed(1)} 把输的。</div>
+      <div>所以回本线是 <b>${needPct}%</b>（跟注额 ÷ 开牌后总锅）：赢面超过 ${needPct}% 就跟得动，这就是抓诈门槛。${scopeNote}</div>`;
+  } else if (D && D.facing > 0) {
+    oddsSec = `<div>对手已下注 <b>${fmt(D.facing, 1)}</b> BB，桌上底池 <b>${fmt(D.pot, 1)}</b> BB（已含他这注）。你要补 <b>${fmt(D.facing, 1)}</b> BB 才能继续看下一张牌。</div>
+      <div>回本线 = 跟注额 ÷ 争夺后总锅 = <b>${needPct}%</b>；这手牌对该下注范围的赢面约 <b>${eqPct != null ? eqPct + '%' : '—'}</b>。</div>`;
+  } else {
+    oddsSec = `<div>当前节点<b>没人下注</b>，底池 <b>${fmt(D ? D.pot : (r.pot || 0), 1)}</b> BB。你可以过牌免费继续，也可以主动下注把底池做大或施压；不存在“跟注回本线”。</div>
+      <div>每个下注尺度能不能用，看第 ⑤ 段里它的模型 EV 与对手响应，而不是单看“打多大”。</div>`;
+  }
+
+  /* ② MDF：只在面对下注时成立。 */
+  let mdfSec;
+  if (L || (D && D.facing > 0)) {
+    const mdfPct = L && L.mdf != null ? pct1(L.mdf) : (D && D.needPct != null ? pct1(1 - D.needPct) : '—');
+    const streetNote = L && L.streetSteps > 0
+      ? `而且这手已经<b>一路加注打到河牌</b>：能跟到底还敢下注的牌，是被反复筛过的 —— 假货越筛越少，他这一注里诈唬只占 <b>${L.betTotalCombos ? ((L.bluffCombos / L.betTotalCombos) * 100).toFixed(1) : (L.bluffFrac * 100).toFixed(1)}%</b>，所以抓诈要比翻牌时更谨慎。`
+      : '';
+    mdfSec = `他这一注是在「卖保险」：只要你一被下注就弃，他手里哪怕 7-2 这种最烂的牌，推出来也能白捡一个底池 —— 你会被反复打劫。`
+      + `所以数学上你必须至少留 <b>${mdfPct}%</b> 的牌继续打，这个下限叫最低防守频率（MDF）。`
+      + `<span class="muted">注意：${mdfPct}% 说的是「整副牌里该留多少」，不是「这一手该不该跟」；这一手只看第 ① 条。</span>`
+      + (streetNote ? `<div style="margin-top:4px">${streetNote}</div>` : '');
+  } else {
+    mdfSec = `当前无人下注，MDF（最低防守频率）<b>不适用</b> —— 没有“被下注就弃会被打劫”的问题。`
+      + `但这不意味着过牌一定对：如果这手牌主动下注能拿到更高 EV，过牌就是把主动权交出去。原因见第 ⑤ 段。`;
+  }
+
+  /* ③ 对手范围：河牌下注拆解与全阶段范围宽度都给出。 */
+  let rangeSec;
+  if (L) {
+    const fmtGroup = g => `<span class="lesson-combo" title="${esc(g.madeHand || g.label)} · 权益 ${(g.eq * 100).toFixed(1)}% · 例 ${esc((g.examples || []).join(' '))}">${esc(g.label)}${g.madeHand ? `<b class="made-tag">${esc(g.madeHand)}</b>` : ''}<em>${g.combos}</em></span>`;
+    const valueHtml = L.value.slice(0, 8).map(fmtGroup).join('');
+    const bluffHtml = L.bluff.slice(0, 8).map(fmtGroup).join('') || '<span class="tiny muted">他这手基本不诈唬，全是真货</span>';
+    rangeSec = `<div class="tiny muted" style="margin-bottom:5px">下面就是他这一注真正会用的牌 —— <b>两对及以上是真货，最弱的高张是假货</b>，其余牌他不拿来做这注：</div>
+      <div><span class="lesson-tag val">真货 · ${L.valueCombos} 组合</span>${valueHtml}</div>
+      <div style="margin-top:5px"><span class="lesson-tag bluf">假货 · ${L.bluffCombos} 组合</span>${bluffHtml}</div>
+      <div class="tiny muted" style="margin-top:6px">你要抓的就是「假货」这一堆：假货够多，跟注才划算。名字后的数字是该类组合数（每组只列前 8 类，合计见标签），<b>粗体</b>是他此刻的实际成牌 —— 比如三梅花面上 J2s 其实是同花，不是垃圾牌。<b>同一个起手牌（如 KJs）会按花色拆开</b>：凑成同花的那几张算真货、没凑成的算假货，所以两边都可能出现同一个名字。切分口径：${esc(L.betRule || `按河牌穷举权益从高到低，真货取前 ${(L.valueFrac * 100).toFixed(0)}%、假货取最末 ${(L.bluffFrac * 100).toFixed(0)}%`)}；这 ${L.betTotalCombos != null ? L.betTotalCombos : L.valueCombos + L.bluffCombos} 个组合就是他这一注真正会用的牌（占他范围 ${L.totalCombos ? ((L.betTotalCombos / L.totalCombos) * 100).toFixed(0) : '—'}%）。悬停可看每类的权益和具体花色。</div>`;
+  } else {
+    const n = r && r.ranges && r.ranges.villainCombos;
+    rangeSec = `<div>本节点求解使用的对手范围共 <b>${n != null ? n : '—'}</b> 个组合，由他翻前的开池 / 跟注 / 再加注行动反推，已在上方「对手范围」清单逐类列出。</div>
+      <div class="tiny muted" style="margin-top:4px">这一节不再按“真货/假货”切范围 —— 那是河牌面对下注才有意义的拆解；本节点直接看第 ⑤ 段每个动作在该范围上的 EV。</div>`;
+  }
+
+  /* ④ 画像调整。 */
   const archLine = (() => {
-    if ((r.mode || 'gto') !== 'exploit') {
+    if (L && (r.mode || 'gto') !== 'exploit') {
       const caveat = (L.streetSteps || 0) > 0
         ? '不过本局已经连打到河牌，假货被一路筛薄——就算对面是 LAG，到这儿也没多少空气了，别拿翻牌的经验硬套。'
         : '想看具体频率可以切到「剥削」档。';
       return `<b>紧凶（TAG）</b>：他敢主动下注的都是筛过的强牌，很少装 → <b>少抓、多弃</b>；`
         + `<b>松凶（LAG）</b>：他下注里掺了大量空气、你一加注他就跑 → <b>多跟、甚至反加施压</b>。${caveat}`;
     }
-    const A = ARCHETYPES.find(a => a.id === r.archetype);
-    const polar = L.polarization;
-    return `当前对手是 <b>${esc(A ? A.name + ' ' + A.tag : (r.archetype || '—'))}</b>：他下注里真货和假货的比例是 <b>${fmt(polar, 1)} : 1</b>，假货占 <b>${(L.bluffFrac * 100).toFixed(1)}%</b>。`
-      + (polar >= 8 ? '真货压倒性多，典型的紧强打法 → 别硬抓，该弃就弃。'
-        : polar >= 4 ? '真货略多，属于正常平衡 → 就按底池赔率算，别加戏。'
-          : '假货够多，打法偏松凶 → 大胆跟注抓诈，甚至可以用加注反压。');
+    if (L) {
+      const A = ARCHETYPES.find(a => a.id === r.archetype);
+      const polar = L.polarization;
+      return `当前对手是 <b>${esc(A ? A.name + ' ' + A.tag : (r.archetype || '—'))}</b>：他下注里真货和假货的比例是 <b>${fmt(polar, 1)} : 1</b>，假货占 <b>${(L.bluffFrac * 100).toFixed(1)}%</b>。`
+        + (polar >= 8 ? '真货压倒性多，典型的紧强打法 → 别硬抓，该弃就弃。'
+          : polar >= 4 ? '真货略多，属于正常平衡 → 就按底池赔率算，别加戏。'
+            : '假货够多，打法偏松凶 → 大胆跟注抓诈，甚至可以用加注反压。');
+    }
+    if ((r.mode || 'gto') === 'exploit') {
+      const A = ARCHETYPES.find(a => a.id === r.archetype);
+      return `当前按 <b>${esc(A ? A.name + ' ' + A.tag : (r.archetype || '—'))}</b> 画像锁定对手策略后求 Hero 最优应对；切回「GTO 均衡」可对照没有画像偏差时的动作频率。`;
+    }
+    return `<b>紧凶（TAG）</b>：更难被诈唬，主动下注的尺度通常只保留价值牌 → 少用纯诈唬；`
+      + `<b>松凶（LAG）</b>：跟注与反加更多 → 可用更薄的价值的牌和更明确的施压尺度。想看具体差异可切到「剥削」档。`;
   })();
-  return `<div class="river-lesson">
-    <div class="lesson-hd">河牌决策教学 · 抓诈与范围拆解<span class="pill">EV 单位 BB</span></div>
+
+  /* ⑤ 动作级原因：0% 也给出模型解释，不写死任何具体牌或尺度。 */
+  const actionHtml = rows.map(row => {
+    const zero = (row.freq || 0) <= 0.0005;
+    const evText = row.ev != null ? `${row.evScope === 'hand' ? '手牌级' : '全范围'} EV ${row.ev.toFixed(2)} BB` : 'EV 未提供';
+    return `<div class="lesson-action${zero ? ' is-zero' : ''}">
+      <div class="la-hd"><b>${esc(row.label || row.type)}</b><span>${((row.freq || 0) * 100).toFixed(1)}%</span><em>${esc(evText)}</em></div>
+      <div class="la-reason">${esc(row.reason || '该动作在当前近似模型下未被分配频率。')}</div>
+    </div>`;
+  }).join('');
+
+  return `<div class="river-lesson decision-lesson">
+    <div class="lesson-hd">决策教学${L ? ' · 抓诈与范围拆解' : ' · 均衡选择原因'}<span class="pill">EV 单位 BB</span></div>
     <div class="lesson-verdict ${isFold ? 'fold' : 'go'}">
       <span class="v-word">${esc(topWord)}</span>
       <span class="v-why">${whyLine}${topFreq != null ? ` · 这手牌的推荐频率 ${topFreq}%` : ''}</span>
     </div>
     ${edgeNote ? `<div class="lesson-edge">${edgeNote}</div>` : ''}
-    <div class="lesson-sec"><b>① 先算这笔账</b>
-      <div>桌上堆着 <b>${fmt(L.pot, 1)}</b> BB —— 这个数<b>已经包含</b>他刚推进来的 ${fmt(L.bet, 1)} BB。你再放 <b>${fmt(L.bet, 1)}</b> BB 进去就能开牌，开完锅里一共 <b>${fmt(potAll, 1)}</b> BB。</div>
-      <div>说白了就是：<b>花 ${fmt(L.bet, 1)} 抢 ${fmt(L.pot, 1)}</b>。赢一把净进 ${fmt(L.pot, 1)}，输一把亏 ${fmt(L.bet, 1)} —— 赢 1 把能抵 ${odds.toFixed(1)} 把输的。</div>
-      <div>所以回本线是 <b>${needPct}%</b>（跟注额 ÷ 开牌后总锅）：赢面超过 ${needPct}% 就跟得动，这就是抓诈门槛。${scopeNote}</div>
-    </div>
-    <div class="lesson-sec"><b>② 为什么不能见注就弃</b><div>${mdfLine}</div>${streetNote ? `<div style="margin-top:4px">${streetNote}</div>` : ''}</div>
-    <div class="lesson-sec"><b>③ 他这一注，手里都是什么牌</b>
-      <div class="tiny muted" style="margin-bottom:5px">下面就是他这一注真正会用的牌 —— <b>两对及以上是真货，最弱的高张是假货</b>，其余牌他不拿来做这注：</div>
-      <div><span class="lesson-tag val">真货 · ${L.valueCombos} 组合</span>${valueHtml}</div>
-      <div style="margin-top:5px"><span class="lesson-tag bluf">假货 · ${L.bluffCombos} 组合</span>${bluffHtml}</div>
-      <div class="tiny muted" style="margin-top:6px">你要抓的就是「假货」这一堆：假货够多，跟注才划算。名字后的数字是该类组合数（每组只列前 8 类，合计见标签），<b>粗体</b>是他此刻的实际成牌 —— 比如三梅花面上 J2s 其实是同花，不是垃圾牌。<b>同一个起手牌（如 KJs）会按花色拆开</b>：凑成同花的那几张算真货、没凑成的算假货，所以两边都可能出现同一个名字。切分口径：${esc(L.betRule || `按河牌穷举权益从高到低，真货取前 ${(L.valueFrac * 100).toFixed(0)}%、假货取最末 ${(L.bluffFrac * 100).toFixed(0)}%`)}；这 ${L.betTotalCombos != null ? L.betTotalCombos : L.valueCombos + L.bluffCombos} 个组合就是他这一注真正会用的牌（占他范围 ${L.totalCombos ? ((L.betTotalCombos / L.totalCombos) * 100).toFixed(0) : '—'}%）。悬停可看每类的权益和具体花色。</div>
-    </div>
+    <div class="lesson-sec"><b>① 先算这笔账</b>${oddsSec}</div>
+    <div class="lesson-sec"><b>② 为什么不能见注就弃</b><div>${mdfSec}</div></div>
+    <div class="lesson-sec"><b>③ 他这一注，手里都是什么牌</b>${rangeSec}</div>
     <div class="lesson-sec"><b>④ 换个对手怎么调</b><div>${archLine}</div></div>
+    <div class="lesson-sec lesson-action-sec"><b>⑤ 为什么均衡这样选（含 0% 动作）</b>
+      <div class="tiny muted" style="margin-bottom:5px">0% 不是规则禁止，而是该动作在当前求解里的期望收益被更好的动作覆盖；EV 明确标注为「手牌级」或「全范围模型」，避免拿两个口径互相对账。</div>
+      <div class="lesson-actions">${actionHtml}</div>
+    </div>
   </div>`;
 }
+const riverLessonHtml = decisionLessonHtml;
 /** 实时面板主体：waiting/closed/incomplete 直接给出状态说明；live/review 走求解状态机 */
 function liveBodyHtml(h, street) {
   const key = liveReqKey(h, street);
@@ -1132,7 +1183,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.38.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.39.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -1565,6 +1616,7 @@ function villainRangeListHtml(job, r) {
   const wi = (job && job.req && job.req.rangeWidthInfo) || null;
   const note = (job && job.req && job.req.rangeNote) || '';
   const top = wi && wi.excludedTop && wi.excludedTop.length ? wi.excludedTop : null;
+  const foldSeg = wi && wi.excludedFold && wi.excludedFold.length ? wi.excludedFold : null;
   const pct = combos.length / 1326 * 100;
   return `<div class="rl-box">
     <div class="rl-hd"><b>对手范围（按翻前行动反推）</b>
@@ -1572,6 +1624,7 @@ function villainRangeListHtml(job, r) {
       <span class="pill">${combos.length} 组合 · ${fmt(pct, 1)}%</span></div>
     ${note ? `<div class="rl-note">${esc(note)}</div>` : ''}
     ${top ? `<div class="rl-note rl-top">顶端已剔除（对手未再加注，这些牌不在他范围里）：<b>${esc(top.join(' '))}</b></div>` : ''}
+    ${foldSeg ? `<div class="rl-note rl-top">早期位弃牌段（面对盲注 3bet 直接弃，不进平跟范围）：<b>${esc(foldSeg.join(' '))}</b></div>` : ''}
     <div class="rl-chips">${rows.map(x => `<span class="rl-chip">${esc(x.label)}<em>${x.n}</em></span>`).join('')}</div>
     <div class="tiny muted" style="margin-top:6px">数字 = 该类别的花色组合数；按牌力从强到弱排列。这是求解时真正使用的对手范围，下方热力图与结果输出均基于它。</div>
   </div>`;
@@ -1607,10 +1660,15 @@ function openFreqCellDetail(i, j) {
   const gtoFocusFreq = isFocus && !useGto ? handThreeWay(gtoFocus && gtoFocus.strategy) : null;
   const gtoCell = !useGto && r.heatmap && r.heatmap.strategy && r.heatmap.strategy.gto
     ? (r.heatmap.strategy.gto[i] || [])[j] : null;
+  /* V1.39：GTO 标签页用 GTO 的逐组合频率，剥削页用剥削路线自己的逐组合频率。 */
+  const hm = r.heatmap || {};
+  const comboStrategies = useGto
+    ? (hm.comboStrategyGto || hm.comboStrategy || null)
+    : (hm.comboStrategy || null);
   openModal(freqCellHtml({
     label: classLabel(i, j), cell, gtoCell,
     items: freqItems(useGto ? r.gtoActions : r.actions, focus),
-    combos, focusCode, mode,
+    combos, focusCode, mode, comboStrategies,
     focusFreq, gtoFocusFreq, isFocus
   }));
 }
@@ -1654,6 +1712,7 @@ function renderResult(id) {
   if (tab === 'gto' && r.gtoActions) {
     shown.focus = r.gtoFocus || r.focus;
     shown.lesson = r.gtoLesson || r.lesson;
+    shown.decisionLesson = r.gtoDecisionLesson || r.decisionLesson;
   }
   // 主表按「你的手牌」条件频率展示（与决策面板同源）；EV 仍为动作在全范围下的平均值
   const handFreq = shown.focus?.strategy?.length === shown.actions.length ? shown.focus.strategy.map(s => s.freq) : null;
@@ -1761,7 +1820,7 @@ function renderResult(id) {
       ${statLine('树规模', (r.treeSize || '—') + ' 节点')}
     </div>
     ${shown.focus ? `<div class="hr"></div><h3>你的手牌 ${esc(shown.focus.cards.join(' '))}（牌力档 ${shown.focus.bucket}）</h3><div class="small muted">该手牌对 Villain 范围权益约 ${(shown.focus.equityVsVillainRange * 100).toFixed(1)}%；节点策略：${shown.focus.strategy.map(s => `${esc(s.label)} ${(s.freq * 100).toFixed(0)}%`).join(' · ')}</div>` : ''}
-    <details class="res-details lesson-fold" id="lessonDetail"><summary class="fold-sum"><b>河牌决策教学 · 抓诈与范围拆解</b><span class="tiny muted">点击展开四段完整拆解（赔率 / MDF / 对手范围 / 画像调整）</span></summary>${riverLessonHtml(shown)}</details>
+    <details class="res-details lesson-fold" id="lessonDetail"><summary class="fold-sum"><b>决策教学 · 均衡选择原因</b><span class="tiny muted">点击展开完整拆解（赔率 / 防守 / 对手范围 / 画像调整 / 每个动作为何是 0%）</span></summary>${decisionLessonHtml(shown)}</details>
   </div>
   ${r.mode === 'exploit' ? renderExploitBlock(r, tab) : ''}
   ${r.gtoActions && tab === 'exploit' ? renderCompareTable(r) : ''}
@@ -2679,9 +2738,9 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.38.0 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.39.0 · 翻前 / 翻后';
   render();
-  // V1.38.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
+  // V1.39.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。
   // 关键：seed 模块 276KB 动态 import 不能阻塞首屏 render —— 否则「新建复盘」向导的初始化
   // 会被推迟到 import 完成，测试/用户在此窗口内的操作会丢失。故放在 render 之后异步执行；

@@ -7,11 +7,11 @@
 import {
   matrixToCombos, comboEquityVsRange, bucketize, buildEquityMatrix,
   deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel, comboClass, comboStrength
-} from './cards.js?v=1.38.0';
-import { applyArchetypeToRange } from './range-by-action.js?v=1.38.0';
+} from './cards.js?v=1.39.0';
+import { applyArchetypeToRange } from './range-by-action.js?v=1.39.0';
 import {
   ARCHETYPE_PARAMS, rangeConditionParams, foldToRaiseByStreet, streetAdjustedRangeCondition
-} from './archetypes.js?v=1.38.0';
+} from './archetypes.js?v=1.39.0';
 
 export const N_BUCKETS = 10;
 /* V1.15：画像参数集中到 archetypes.js，solver-core 与范围派生层共用同一份口径 */
@@ -818,9 +818,11 @@ export function solveCore(req, onProgress = () => {}) {
   const evLossBB = userIdx >= 0 ? Math.max(0, Math.round((bestEV - gtoEV[userIdx]) * 100) / 100) : null;
 
   // V1.18：focus 先算一次（教学拆解与结果页共用，避免重复高精度采样）
-  const focusGto = focusStrategy(req, rootNode, rootActs, heroCombos, hb, heroEq, pH, eqCtx, ctx);
+  const focusGto = focusStrategy(req, rootNode, rootActs, heroCombos, hb, heroEq, pH, eqCtx, ctx, gtoEV);
   const lesson = buildRiverLesson(req, heroCombos, villainCombos, villainEq, board,
     ctx.rangeCondition || {}, req.pot, req.facingBet, focusGto);
+  const comboStrategyGto = buildComboStrategies(req, heroCombos, rootActs, focusGto, hb, ctx, gtoEV);
+  const decisionLessonGto = buildDecisionLesson(req, focusGto, rootActs, gtoEV, lesson, ctx.rangeCondition || {});
   const stratHero = board.length > 0 ? strategyHeatFor(ctx, root, heroCombos, hb, 'hero') : [];
 
   const base = {
@@ -845,10 +847,14 @@ export function solveCore(req, onProgress = () => {}) {
       hero: heatFor(ctx, root, heroCombos, hb, villainCombos, vb, 'hero'),
       villain: heatFor(ctx, root, heroCombos, hb, villainCombos, vb, 'villain'),
       // V1.18 策略分区：每格 fold/call/raise 频率 + 主策略/混合标记
-      strategy: { hero: stratHero }
+      strategy: { hero: stratHero },
+      // V1.39：逐花色组合重算的三路频率，供频率详情展示（焦点手牌与 focus 同源）
+      comboStrategy: comboStrategyGto
     },
     // V1.18 河牌教学拆解（仅河牌面对下注时非空）
     lesson,
+    // V1.39：任何已求解节点都会生成决策教学；河牌拆解作为其 river 子对象保留
+    decisionLesson: decisionLessonGto,
     focus: focusGto,
     eqEV: Math.round(eqEV * 100) / 100,
     convergence: {
@@ -895,10 +901,12 @@ export function solveCore(req, onProgress = () => {}) {
   const expUserLoss = userIdx >= 0 ? Math.max(0, Math.round((expBest - expEV[userIdx]) * 100) / 100) : null;
 
   // V1.18：剥削档的策略热力图与教学拆解都对齐剥削结果（对手画像已锁定）
-  const expFocus = focusStrategy(req, expRootNode, rootActs, heroCombos, hb, heroEq, pH, eqCtx, exp);
+  const expFocus = focusStrategy(req, expRootNode, rootActs, heroCombos, hb, heroEq, pH, eqCtx, exp, expEV);
   const expStratHero = board.length > 0 ? strategyHeatFor(exp, expRoot, heroCombos, hb, 'hero') : [];
   const expLesson = buildRiverLesson(req, heroCombos, villainCombos, villainEq, board,
     ctx.rangeCondition || {}, req.pot, req.facingBet, expFocus);
+  const comboStrategyExp = buildComboStrategies(req, heroCombos, rootActs, expFocus, hb, exp, expEV);
+  const decisionLessonExp = buildDecisionLesson(req, expFocus, rootActs, expEV, expLesson, ctx.rangeCondition || {});
 
   return {
     ...base, mode: 'exploit', archetype: req.archetype, intensity: ctx.intensity,
@@ -911,8 +919,15 @@ export function solveCore(req, onProgress = () => {}) {
     // 若继续用剥削路线的 focus/lesson，就会出现「GTO 动作列表配剥削频率」的口径串味
     gtoFocus: base.focus,
     gtoLesson: base.lesson,
-    heatmap: { ...base.heatmap, strategy: { hero: expStratHero, gto: stratHero } },
+    gtoDecisionLesson: base.decisionLesson,
+    heatmap: {
+      ...base.heatmap,
+      strategy: { hero: expStratHero, gto: stratHero },
+      comboStrategy: comboStrategyExp,
+      comboStrategyGto: base.heatmap.comboStrategy
+    },
     lesson: expLesson,
+    decisionLesson: decisionLessonExp,
     iterationsExploit: expItersRun,
     actions: rootActs.map((a, i) => ({ type: a.type, sizeBB: a.raiseTo != null ? a.raiseTo : (a.amount != null ? a.amount : null), label: a.label, freq: expFreqRounded[i], ev: expEV[i] })),
     evLossBB: expUserLoss,
@@ -1016,7 +1031,7 @@ function turnBetProfile(vc, board, facing, pot) {
   };
 }
 
-function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
+function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rangeEv = []) {
   const hc = req.heroCards || [];
   if (hc.length !== 2) return null;
   const target = combos.findIndex(c => c[0] === hc[0] && c[1] === hc[1]);
@@ -1042,6 +1057,11 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
    * 二者权益天差地别。这里用手牌级条件权益重估各动作的收益，覆盖桶策略。
    * 仅在翻后 + 面对下注 + 有三套矩阵时启用，翻前维持原桶策略不变。 */
   let conditional = null;
+  let evs = null;
+  /* V1.39：把「每个加注尺度下的对手跟注/弃牌/再加注集合」留在结果里。
+   * 频率详情要按花色逐组合重算时，必须复用同一套响应结构，否则同一种类别的不同花色
+   * 仍会共用桶级平均。这里只记录结构，不改变 focus 本身的求解口径。 */
+  const responsesByAction = {};
   const rc = ctx && ctx.rangeCondition;
   if (rc && ctx.E_call && ctx.E_raise && req.facingBet > 0 && target >= 0 && (req.board || []).length > 0) {
     const board = req.board || [];
@@ -1283,7 +1303,7 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
       }
     }
     // 加注/全下的三分支记账（V1.22-②③⑤）：拆成 fold / call / rr 三段，便于结果页与自测核对
-    const raiseEvParts = (a) => {
+    const raiseEvParts = (a, ai = null) => {
       const to = investOf(a);
       const invest = to; // Hero 本街总投入（含已投入与跟注段）
       const resp = opponentResponse(invest, a.type === 'ALLIN');
@@ -1317,20 +1337,28 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
         rrPart = rrP * evRR;
         rrDetail = { rrTo, villainAdded, heroCall, potFinal, needHeroRR, evContinue, evRR, heroFolds };
       }
+      if (ai != null) {
+        responsesByAction[ai] = {
+          foldP, callP, rrP, invest, potIfCall, potIfFold, needEquity: resp.needEquity,
+          callCombos: resp.callCombos.map(c => [c[0], c[1]]),
+          rrSet: resp.rrSet.map(c => [c[0], c[1]]),
+          rrDetail
+        };
+      }
       return { ev: foldPart + callPart + rrPart, foldPart, callPart, rrPart, foldP, callP, rrP, invest, potIfCall, rrDetail };
     };
     // 各动作手牌级 EV（BB）
-    const evOf = (a) => {
+    const evOf = (a, i) => {
       if (a.type === 'FOLD') return 0;
       if (a.type === 'CHECK') return eqCall * pot;
       if (a.type === 'CALL') {
         const amt = a.amount != null ? a.amount : facing;
         return eqCall * (pot + amt) - amt + implied;
       }
-      if (a.type === 'RAISE' || a.type === 'ALLIN') return raiseEvParts(a).ev;
+      if (a.type === 'RAISE' || a.type === 'ALLIN') return raiseEvParts(a, i).ev;
       return 0;
     };
-    const evs = acts.map(evOf);
+    evs = acts.map((a, i) => evOf(a, i));
     const best = evs.reduce((bi, v, i) => v > evs[bi] ? i : bi, 0);
     // 用 softmax 保留一定混合（避免硬切换），温度按 EV 差缩放。
     // V1.20：温度设上限——旧式 temp ∝ EV 差距意味着「差距越大越混」，
@@ -1352,6 +1380,7 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
     const foldP = respDiag ? respDiag.foldP : (1 - styleContFrac);
     conditional = { eqCall: Math.round(eqCall * 1000) / 1000, eqCont: Math.round(eqCont * 1000) / 1000,
       impliedBB: Math.round(implied * 100) / 100, bestLabel: acts[best].label, evs: evs.map(v => Math.round(v * 100) / 100),
+      responsesByAction,
       betCombos: betSet.length, contCombos: contSet.length,
       // V1.32：真实下注范围的真货带 / 假货带（教学卡据此展示，避免与模型脱节）
       betValueList: betValueList.map(c => [c[0], c[1]]),
@@ -1399,9 +1428,174 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx) {
       } : null };
   }
   const out = { cards: hc.map(cardStr), bucket: b, equityVsVillainRange: Math.round(eqFocus * 1000) / 1000,
-    strategy: acts.map((a, i) => ({ type: a.type, label: a.label, freq: sr[i] })) };
+    strategy: acts.map((a, i) => ({
+      type: a.type, label: a.label, freq: sr[i],
+      ev: evs ? Math.round(evs[i] * 100) / 100 : (rangeEv[i] != null ? Math.round(rangeEv[i] * 100) / 100 : null),
+      evScope: evs ? 'hand' : 'range'
+    })) };
   if (conditional) out.conditional = conditional;
   return out;
+}
+
+/* V1.39 逐花色组合策略：频率详情里同一种起手牌不同花色必须分别用该组合的
+ * 实际成牌/阻挡重算权益，不能沿用类别桶平均。这里复用 focus.conditional 里
+ * 同一套“对手下注范围 / 跟注集合 / 再加注集合”，只把 Hero 两张牌换成当前组合。
+ * 口径说明：flop/turn 仍为蒙特卡洛权益（样本数降到 96 以控制全范围重算耗时），river 为穷举。 */
+function comboKeyOfCards(a, b) {
+  return [cardStr(a), cardStr(b)].sort().join('');
+}
+function threeWayOfStrategy(strategy, acts) {
+  const o = { fold: 0, call: 0, raise: 0 };
+  (strategy || []).forEach((s, i) => {
+    const t = String((s && s.type) || (acts && acts[i] && acts[i].type) || '').toUpperCase();
+    const f = Number(s && s.freq) || 0;
+    if (t === 'FOLD') o.fold += f;
+    else if (t === 'CALL' || t === 'CHECK') o.call += f;
+    else o.raise += f;
+  });
+  return { fold: Math.round(o.fold * 1000) / 1000, call: Math.round(o.call * 1000) / 1000, raise: Math.round(o.raise * 1000) / 1000 };
+}
+function buildComboStrategies(req, heroCombos, acts, focus, hb, ctx, rangeEv = []) {
+  const board = (req.board || []).slice(0, 5);
+  if (!board.length || !focus || !focus.conditional || !Array.isArray(acts) || !acts.length) return null;
+  const c = focus.conditional;
+  const seen = new Set(), betSet = [];
+  (c.betValueList || []).concat(c.betBluffList || []).forEach(x => {
+    if (!Array.isArray(x) || x.length < 2) return;
+    const k = x[0] * 1000 + x[1];
+    if (seen.has(k)) return;
+    seen.add(k); betSet.push([x[0], x[1], 1]);
+  });
+  if (!betSet.length) return null;
+  const responses = c.responsesByAction || {};
+  const pot = Math.max(0, Number(req.pot) || 0), facing = Math.max(0, Number(req.facingBet) || 0);
+  const samples = board.length >= 5 ? 0 : 96;
+  /* 频率详情要覆盖整张 Hero 范围，而不是被 380 组合采样上限截掉的那一批。
+   * 否则热力图点 K4o 只列出 1 个花色有结果，其余 11 个仍是桶级平均。 */
+  const blockedDetail = [...board, ...(req.villainCards || []), ...(req.deadCards || [])];
+  /* 热力图 13×13 覆盖所有类别，包括 Hero 范围权重为 0 的格（例如 BTN 开池范围里的 K4o）。
+   * 频率详情必须对这些格也能逐花色重算，所以这里用全范围展开，不受 heroRange 过滤。 */
+  const fullRange = Array.from({ length: 13 }, () => new Array(13).fill(1));
+  const detailCombos = matrixToCombos(fullRange, blockedDetail, 0, 1326);
+  const bucketOfKey = new Map();
+  heroCombos.forEach((c2, i2) => bucketOfKey.set(c2[0] * 1000 + c2[1], hb ? hb.bucketOf[i2] : 5));
+  const out = {};
+  detailCombos.forEach(combo => {
+    const h = [combo[0], combo[1]];
+    const key = comboKeyOfCards(h[0], h[1]);
+    const seed = hashSeed('combo|' + key + '|' + board.join(',') + '|' + pot + '|' + facing);
+    const eqCall = comboEquityVsRange(h, betSet, board, samples, mulberry32(seed));
+    const bucket = bucketOfKey.get(combo[0] * 1000 + combo[1]) ?? 5;
+    const implied = ctx && ctx.implied ? (ctx.implied[bucket] || 0) : 0;
+    const evs = acts.map((a, i) => {
+      if (a.type === 'FOLD') return 0;
+      if (a.type === 'CHECK') return eqCall * pot;
+      if (a.type === 'CALL') {
+        const amt = a.amount != null ? a.amount : facing;
+        return eqCall * (pot + amt) - amt + implied;
+      }
+      if (a.type === 'RAISE' || a.type === 'ALLIN') {
+        const rp = responses[i];
+        if (!rp) return Number(rangeEv[i]) || 0;
+        const rng = mulberry32(hashSeed('comboResp|' + seed + '|' + i));
+        const eqCont = rp.callCombos && rp.callCombos.length
+          ? comboEquityVsRange(h, rp.callCombos, board, samples, rng) : 0;
+        const eqRR = rp.rrSet && rp.rrSet.length
+          ? comboEquityVsRange(h, rp.rrSet, board, samples, rng) : 0;
+        const foldPart = rp.foldP * (rp.potIfFold - rp.invest);
+        const callPart = rp.callP * (eqCont * rp.potIfCall - rp.invest);
+        let rrPart = 0;
+        if (rp.rrP > 0 && rp.rrDetail) {
+          const d = rp.rrDetail;
+          const heroFolds = eqRR < d.needHeroRR * 1.5;
+          rrPart = rp.rrP * (heroFolds ? -rp.invest : Math.max(eqRR * d.potFinal - d.rrTo, -rp.invest));
+        }
+        return foldPart + callPart + rrPart;
+      }
+      return 0;
+    });
+    const maxEv = Math.max(...evs), minEv = Math.min(...evs);
+    const temp = Math.min(1.5, Math.max(0.3, (maxEv - minEv) * 0.35));
+    const w = evs.map(v => Math.exp((v - maxEv) / temp));
+    const sum = w.reduce((a, b) => a + b, 0) || 1;
+    const freqs = roundedFreqs(w.map(x => x / sum));
+    out[key] = {
+      actions: acts.map((a, i) => ({ type: a.type, label: a.label, freq: freqs[i] })),
+      ...threeWayOfStrategy(acts.map((a, i) => ({ type: a.type, freq: freqs[i] })), acts)
+    };
+  });
+  // 焦点手牌用 focus 的高精度结果覆盖，保证与频率表/热力图焦点格完全一致
+  if (focus.cards && focus.cards.length === 2 && Array.isArray(focus.strategy)) {
+    const key = [focus.cards[0], focus.cards[1]].sort().join('');
+    out[key] = {
+      actions: focus.strategy.map((s, i) => ({ type: s.type, label: s.label, freq: s.freq })),
+      ...threeWayOfStrategy(focus.strategy, acts)
+    };
+  }
+  return out;
+}
+
+/* V1.39 决策教学：任何求解结果都生成，不再限定河牌面对下注。
+ * 动作原因全部从本次求解取数（频率取手牌级，EV 在条件化场景取手牌级，
+ * 其余场景明确标成「全范围模型 EV」），不写死具体牌或尺度。 */
+function buildDecisionLesson(req, focus, acts, rangeEv, river, rc) {
+  const TYPE_CN = { FOLD: '弃牌', CHECK: '过牌', CALL: '跟注', BET: '下注', RAISE: '加注', ALLIN: '全下' };
+  const pot = Math.max(0, Number(req.pot) || 0), facing = Math.max(0, Number(req.facingBet) || 0);
+  const need = facing > 0 ? facing / (pot + facing) : null;
+  const eqCall = focus && focus.conditional && focus.conditional.eqCall != null
+    ? focus.conditional.eqCall
+    : (focus && focus.equityVsVillainRange != null ? focus.equityVsVillainRange : null);
+  const fstrat = focus && Array.isArray(focus.strategy) ? focus.strategy : [];
+  const rows = (acts || []).map((a, i) => {
+    const fs = fstrat[i] || {};
+    const freq = Number(fs.freq) || 0;
+    const ev = fs.ev != null ? Number(fs.ev) : (rangeEv[i] != null ? Number(rangeEv[i]) : null);
+    return {
+      i, type: a.type, label: a.label || a.type, size: a.size != null ? a.size : null,
+      freq: Math.round(freq * 1000) / 1000, ev: ev != null && Number.isFinite(ev) ? Math.round(ev * 100) / 100 : null,
+      evScope: fs.evScope || (fs.ev != null ? 'hand' : 'range')
+    };
+  });
+  const validEv = rows.filter(r => r.ev != null);
+  const bestEv = validEv.length ? Math.max(...validEv.map(r => r.ev)) : null;
+  const top = rows.slice().sort((a, b) => b.freq - a.freq)[0] || null;
+  const p1 = v => (Number(v) * 100).toFixed(1) + '%';
+  rows.forEach(row => {
+    const t = String(row.type || '').toUpperCase();
+    const word = TYPE_CN[t] || row.label;
+    const evText = row.ev == null ? '模型未给出该动作 EV' : `${row.evScope === 'hand' ? '手牌级' : '全范围'} EV ${row.ev.toFixed(2)} BB`;
+    const gap = row.ev != null && bestEv != null ? Math.max(0, bestEv - row.ev) : null;
+    const gapText = gap == null ? ''
+      : (gap > 0.005 ? `，比当前最优低 ${gap.toFixed(2)} BB` : '，与当前最优基本持平');
+    if (row.freq >= 0.995) {
+      row.reason = `${word}是这手牌在当前模型下的主选（${p1(row.freq)}）；${evText}为动作中最高，均衡把全部频率放在这里。`;
+    } else if (row.freq > 0) {
+      row.reason = `${word}保留 ${p1(row.freq)} 的混合：${evText}${gapText}。保留它可避免范围被单一动作针对，属于均衡里的平衡分支。`;
+    } else if (t === 'FOLD') {
+      row.reason = `弃牌收益固定为 0 BB；继续打的模型最优为 ${bestEv != null ? bestEv.toFixed(2) + ' BB' : '正收益'}，所以这手牌不分配弃牌频率。`;
+    } else if (t === 'CHECK') {
+      row.reason = `过牌的${evText}${gapText}：主动下注能把这手牌的价值或施压收益兑现，过牌等于把主动权交回对手，因此均衡给 0%。`;
+    } else if (t === 'CALL') {
+      const needText = need != null ? `回本线 ${p1(need)}%` : '当前无人下注，无需跟注';
+      const eqText = eqCall != null ? `这手牌权益 ${p1(eqCall)}%` : '手牌权益未重算';
+      row.reason = `${needText}，${eqText}；${evText}${gapText}，所以跟注不进入这手牌的均衡混合。`;
+    } else if (row.size != null && Math.abs(row.size - 0.5) < 1e-6) {
+      row.reason = `半池尺度的${evText}${gapText}：在此后手与对手范围下，这个金额既不足以逼出足够弃牌，被跟注时也不够赚，所以均衡给 0%。`;
+    } else {
+      row.reason = `${word}（${row.label}）的${evText}${gapText}：收益被更好的尺度/动作覆盖，均衡不给它频率。`;
+    }
+  });
+  return {
+    phase: req.board && req.board.length ? 'postflop' : 'preflop',
+    decisionNode: req.decisionNode || null,
+    pot: Math.round(pot * 10) / 10, facing: Math.round(facing * 10) / 10,
+    needPct: need != null ? Math.round(need * 1000) / 1000 : null,
+    equity: eqCall != null ? Math.round(eqCall * 1000) / 1000 : null,
+    bluffCatchOk: need != null && eqCall != null ? eqCall >= need : null,
+    topLabel: top ? top.label : null, topFreq: top ? top.freq : null,
+    rows, river: river || null,
+    note: rc && rc.betRule ? rc.betRule : ''
+  };
 }
 
 /** 路线预览：在采样 runout 后的下一条街重新快解 */

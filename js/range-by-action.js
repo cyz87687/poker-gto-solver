@@ -19,8 +19,8 @@
  * 设计约束：仅用于本次求解；不写回 hand.ranges，不改动 IndexedDB 已录数据。
  * Hero 手牌已知，其范围保持原样，避免手牌条件频率因手牌被排除而退化。
  */
-import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS } from './cards.js?v=1.38.0';
-import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.38.0';
+import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS } from './cards.js?v=1.39.0';
+import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.39.0';
 
 /** 52 choose 2 —— 全范围组合总数，宽度百分比以此为分母 */
 export const TOTAL_COMBOS = 1326;
@@ -525,9 +525,21 @@ const F_CALL3BET_DEF = { UTG: 0.55, LJ: 0.60, HJ: 0.68, MP: 0.66, CO: 0.82, BTN:
 const F_CALL3BET_AGG = { EP: 0.80, CO: 0.90, BTN: 1.00, SB: 1.08, BB: 1.15 };
 const CALL3BET_SIZE_F = [[3, 1.12], [4.5, 1.00], [7, 0.88], [Infinity, 0.75]];
 const CALL3BET_CLAMP = [4, 30];
-/** 面对 3bet 的 4bet / 弃牌段：绝不会只 call */
-const CALL3BET_4BET_SEG = ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo', 'AQs', 'AQo', 'AJs', 'AJo', 'KQs', 'KQo'];
-const CALL3BET_4BET_SET = new Set(CALL3BET_4BET_SEG);
+/** 面对 3bet 的稳定 4bet 段：绝不会只 call。
+ * V1.39 修正：KQs 不属于“只 4bet”段——100bb 6max 的 UTG vs SB 3bet 节点 KQs 是 100% call
+ * （ART/GTO 100bb 6max 范围文件，2026-11-20），旧实现把 KQs 一并剔除过紧。
+ * KQo 在同一节点是 100% fold，也不是 4bet；放到下面的「早期位弃牌段」单独说明。 */
+const CALL3BET_4BET_SEG = ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo', 'AQs', 'AQo', 'AJs', 'AJo'];
+/** 早期位开池后面对盲注 3bet 的 KQo：高额底池赔率与位置劣势下不进平跟范围。
+ * 仅对 UTG/LJ/HJ/MP/CO 生效；BTN/SB/BB 面对盲注 3bet 时 KQo 可跟/混合，不应一刀切。 */
+const CALL3BET_EARLY_FOLD_SEG = ['KQo'];
+const CALL3BET_FOLD_DEF = new Set(['UTG', 'LJ', 'HJ', 'MP', 'CO']);
+/** 按防守方原始位置确定被剔除的类别（返回两个原因不同的集合） */
+function call3betExcludedSegments(info) {
+  const responder = RESPONDER_CLASS[info && info.openerPos] || '';
+  const fold = CALL3BET_FOLD_DEF.has(responder) ? CALL3BET_EARLY_FOLD_SEG.slice() : [];
+  return { fourBet: CALL3BET_4BET_SEG.slice(), fold, all: new Set(CALL3BET_4BET_SEG.concat(fold)) };
+}
 
 /** 目标方是否在「自己开池 → 对方 3bet → 自己只 call」的防守线上 */
 export function preflopCall3BetInfo(hand, side, decisionIndex = Infinity) {
@@ -576,9 +588,9 @@ export function targetCall3BetPct(info, opts = {}) {
   return { pct, basePct: base, f, styleWidth, openRel: (info.openAmountBB || 0) / bb, raiseRel: (info.reraiseAmountBB || 0) / bb };
 }
 
-/** 跟 3bet 的平跟倾向：顶端 4bet 段权重 0；99/TT 降权；其余沿用冷跟注图谱 */
-function call3betClassWeight(i, j) {
-  if (CALL3BET_4BET_SET.has(classLabelOf(i, j))) return 0;
+/** 跟 3bet 的平跟倾向：4bet 段与早期位 KQo 弃牌段权重 0；99/TT 降权；其余沿用冷跟注图谱 */
+function call3betClassWeight(i, j, excluded) {
+  if (excluded && excluded.has(classLabelOf(i, j))) return 0;
   const w = coldCallClassWeight(i, j);
   if (!w) return 0;
   const hi = Math.max(i, j);
@@ -599,9 +611,10 @@ export function buildCall3BetRangeMatrix(hand, decisionIndex = Infinity, opts = 
   const posF = F_CALL3BET_DEF[RESPONDER_CLASS[info.openerPos]] ?? 0.82;
   const aggF = F_CALL3BET_AGG[OPENER_CLASS[info.reraiserPos]] ?? 1;
   const f = posF * aggF * (Number(opts.styleWidth) || 1);
+  const excluded = call3betExcludedSegments(info);
   const classes = [];
   for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
-    const w0 = call3betClassWeight(i, j);
+    const w0 = call3betClassWeight(i, j, excluded.all);
     if (w0 <= 0) continue;
     classes.push({ i, j, w: w0 * f, combos: i === j ? 6 : (i > j ? 4 : 12) });
   }
@@ -619,7 +632,8 @@ export function buildCall3BetRangeMatrix(hand, decisionIndex = Infinity, opts = 
   if (!acc) return null;
   return {
     matrix, info, target: t, targetCombos, presetCombos,
-    actualCombos: acc, classes: used, excludedTop: CALL3BET_4BET_SEG.slice()
+    actualCombos: acc, classes: used,
+    excludedTop: excluded.fourBet, excludedFold: excluded.fold
   };
 }
 
@@ -671,9 +685,12 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
   const topNote = (kind === 'coldcall' || kind === 'call3bet') && built.excludedTop && built.excludedTop.length
     ? ` · 已剔除顶端${kind === 'call3bet' ? '4bet' : '再加注'}段（${built.excludedTop.join(' ')}：对手只 call 未再加注，这些牌不在他范围里）`
     : '';
+  const foldNote = kind === 'call3bet' && built.excludedFold && built.excludedFold.length
+    ? ` · 早期位弃牌段（${built.excludedFold.join(' ')}：面对盲注 3bet 直接弃，不进平跟范围）`
+    : '';
   const note = `${head} · 范围收窄至全范围 ${t.pct.toFixed(1)}%`
     + `（GTO 基准 ${t.basePct.toFixed(1)}% × 结构修正 ${t.f.toFixed(2)} × 风格 ×${t.styleWidth.toFixed(2)}）`
-    + ` · 实际 ${built.actualCombos} 组合 / ${TOTAL_COMBOS}${topNote}`;
+    + ` · 实际 ${built.actualCombos} 组合 / ${TOTAL_COMBOS}${topNote}${foldNote}`;
   return {
     hero, villain: built.matrix, villainLevel: level, heroGate,
     fraction: built.targetCombos / built.presetCombos,
@@ -687,6 +704,7 @@ export function rangesForDecision(hand, decisionIndex = Infinity, opts = {}) {
       responderPos: info.responderPos || info.openerPos,
       openRel: t.openRel, raiseRel: t.raiseRel,
       excludedTop: (kind === 'coldcall' || kind === 'call3bet') ? (built.excludedTop || []) : [],
+      excludedFold: kind === 'call3bet' ? (built.excludedFold || []) : [],
       targetCombos: built.targetCombos, actualCombos: built.actualCombos, totalCombos: TOTAL_COMBOS
     }
   };
