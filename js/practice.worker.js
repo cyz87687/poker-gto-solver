@@ -1,7 +1,7 @@
 /* practice.worker.js —— V1.43：翻后随机牌面实时求解 Worker
  * 单个 Worker 只处理一道题；主线程通过 terminate 取消旧请求。
  */
-import { buildPostflopQuestion } from './practice-random.js?v=1.44.0';
+import { buildPostflopQuestion } from './practice-random.js?v=1.44.1';
 
 self.onmessage = ev => {
   const msg = ev.data || {};

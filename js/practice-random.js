@@ -7,11 +7,11 @@
  *  · Hero 与对手范围严格沿用 V1.41 图谱与 rangesForDecision，与正式复盘页同源。
  *  · 浏览器侧由 practice.worker.js 调用本模块，避免阻塞主线程；Node 测试可直接调用。
  */
-import { RANKS, SUITS, parseCard, presetMatrix, emptyMatrix, classLabel, mulberry32 } from './cards.js?v=1.44.0';
-import { solveCore } from './solver-core.js?v=1.44.0';
-import { rangesForDecision, V3BET_PROFILES } from './range-by-action.js?v=1.44.0';
-import { deriveState } from './hand.js?v=1.44.0';
-import { RFI_9MAX, AGGR_3BET, expandProfile, classCombos } from './preflop-ranges.js?v=1.44.0';
+import { RANKS, SUITS, parseCard, presetMatrix, emptyMatrix, classLabel, mulberry32 } from './cards.js?v=1.44.1';
+import { solveCore } from './solver-core.js?v=1.44.1';
+import { rangesForDecision, V3BET_PROFILES } from './range-by-action.js?v=1.44.1';
+import { deriveState } from './hand.js?v=1.44.1';
+import { RFI_9MAX, AGGR_3BET, expandProfile, classCombos } from './preflop-ranges.js?v=1.44.1';
 
 /* V1.44（P2）：mulberry32 统一复用 cards.js 实现并 re-export，保持既有 import 路径不变。
  * 原三处各写一份（cards.js 用 `a |= 0`、另两处用 `>>> 0`），已核验逐位等价但易分叉。 */

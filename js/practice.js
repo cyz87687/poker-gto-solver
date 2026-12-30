@@ -15,20 +15,20 @@
  */
 /* V1.44（P2）：移除未使用的 SUIT_SYM 导入（牌面花色符号由 practice-ui.js 负责渲染）；
  * 顺带把 expandSpec / classIndex 一并清掉（脚本核验均无引用）。 */
-import { RANKS, SUITS, classLabel, emptyMatrix, rankStrength, mulberry32 } from './cards.js?v=1.44.0';
+import { RANKS, SUITS, classLabel, emptyMatrix, rankStrength, mulberry32 } from './cards.js?v=1.44.1';
 import {
   RFI_9MAX, RFI_6MAX, RFI_BB_APPROX, AGGR_3BET, AGGR_4BET, AGGR_5BET,
   DEF_5BET, DEF_6BET, expandProfile, classCombos
-} from './preflop-ranges.js?v=1.44.0';
+} from './preflop-ranges.js?v=1.44.1';
 import {
   V3BET_PROFILES, v3betProfile, coldCallClassWeight, buildColdCallRangeMatrix
-} from './range-by-action.js?v=1.44.0';
-import { deriveState } from './hand.js?v=1.44.0';
-import { presetMatrix } from './cards.js?v=1.44.0';
+} from './range-by-action.js?v=1.44.1';
+import { deriveState } from './hand.js?v=1.44.1';
+import { presetMatrix } from './cards.js?v=1.44.1';
 export { V3BET_PROFILES, v3betProfile };
-import { PRACTICE_BANK } from './practice-bank.js?v=1.44.0';
+import { PRACTICE_BANK } from './practice-bank.js?v=1.44.1';
 /* V1.44（P1-11）：复用 practice-random 的可剥削度分级（该模块不反向依赖本文件，无循环） */
-import { convergenceGrade as convergenceGradeOf } from './practice-random.js?v=1.44.0';
+import { convergenceGrade as convergenceGradeOf } from './practice-random.js?v=1.44.1';
 
 const POS_CLASS = {
   UTG: 'EP', 'UTG+1': 'EP', 'UTG+2': 'EP', LJ: 'EP', HJ: 'EP', MP: 'EP',
@@ -227,7 +227,10 @@ export function vs3betChart(openerPos, reraiserPos) {
   const freq = new Map();
   const buckets = {
     r: { raise: 1 }, c: { call: 1 }, m: { call: 0.5, raise: 0.5 },
-    s: { call: 0.5, raise: 0.5 }, f: { fold: 0.5, call: 0.5 }, n: { fold: 1 }
+    s: { call: 0.5, raise: 0.5 }, f: { fold: 0.5, call: 0.5 },
+    /* V1.44.1：来源「Half fold, half raise」独立成档（如 BTN>SB 的 ATo、CO>BB 的 K5s），
+     * 不能塞进 f（半弃半跟）—— 那会把「加注」误教成「跟注」。 */
+    h: { fold: 0.5, raise: 0.5 }, n: { fold: 1 }
   };
   for (const [key, dist] of Object.entries(buckets)) {
     for (const label of (v3[key] || [])) {
@@ -241,7 +244,7 @@ export function vs3betChart(openerPos, reraiserPos) {
     source: 'V3BET_PROFILES 位置对感知应对表（V1.40，MyPokerCoaching / GTO 图谱）',
     approx: false,
     profile: v3,
-    note: 'r=4bet，c=跟注，m=跟注/4bet 混合，s=跟注/全下混合，f=弃牌/跟注混合，n=弃牌；未列在手牌表里的开池牌默认弃牌。'
+    note: 'r=4bet（含「半 4bet 半全下」），c=跟注，m=跟注/4bet 混合，s=跟注/全下混合，f=弃牌/跟注混合，h=弃牌/4bet 混合，n=弃牌；未列在手牌表里的开池牌默认弃牌。'
   });
 }
 

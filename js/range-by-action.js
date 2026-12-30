@@ -19,8 +19,8 @@
  * 设计约束：仅用于本次求解；不写回 hand.ranges，不改动 IndexedDB 已录数据。
  * Hero 手牌已知，其范围保持原样，避免手牌条件频率因手牌被排除而退化。
  */
-import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS, eval7 } from './cards.js?v=1.44.0';
-import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.44.0';
+import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS, eval7 } from './cards.js?v=1.44.1';
+import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.44.1';
 
 /** 52 choose 2 —— 全范围组合总数，宽度百分比以此为分母 */
 export const TOTAL_COMBOS = 1326;
@@ -702,7 +702,7 @@ import {
   AGGR_3BET, AGGR_4BET, AGGR_5BET, AGGR_6BET,
   DEF_4BET, DEF_5BET, DEF_6BET,
   expandProfile
-} from './preflop-ranges.js?v=1.44.0';
+} from './preflop-ranges.js?v=1.44.1';
 
 /** 位置 → 位置类（EP 覆盖 UTG~MP；与 OPENER_CLASS 同口径） */
 const POS_CLASS = { ...OPENER_CLASS };
@@ -885,7 +885,8 @@ const CALL3BET_CLAMP = [4, 30];
  * 物理事实（9max 100bb GTO，来源：RangeConverter「9-max 100bb cash preflop
  * charts (GTO)」，https://rangeconverter.com/articles/poker-charts-9-max-100bb-no-limit-texas-holdem，
  * 2026-12-07 取数）：面对 3bet 时，不同位置对的应对**结构完全不同**：
- *   · BTN 面对 BB 3bet：KK/AKs 总是加注；AA/QQ/AJo 一半跟一半加；JJ/A3s 一半跟一半全下；
+ *   · BTN 面对 BB 3bet：KK/AKs 总是加注，AKo 一半 28bb 一半全下（两支均为加注）；
+ *     AA/QQ/AJo 一半跟一半加；JJ/A3s 一半跟一半全下；
  *     TT/99/88/77/66/AQs/AJs/KQs/AQo/KQo 等总是跟。
  *   · CO 面对 BTN 3bet：AA/KK/QQ/AKs 总是加注；TT/ATs/KJs/QJs/AQo 一半跟一半加。
  *   · CO 面对 SB/BB 3bet：AA/KK/QQ 一半跟一半加；JJ/TT/99 总是跟。
@@ -895,38 +896,45 @@ const CALL3BET_CLAMP = [4, 30];
  * 再按位置乘子缩放。这与 COLDCALL 平跟倾向表是同一套机制，只是换了一张图谱。
  */
 
-/** 面对 3bet 的应对分档（每类手牌在三张图里的处置方式）
+/** 面对 3bet 的应对分档（每类手牌在来源图谱里的处置方式）
  *  r = 总是加注（4bet），c = 总是跟注，m = 一半跟一半加注，s = 一半跟一半全下，
- *  f = 一半弃一半跟（跟注频率 50%），n = 总是弃牌（不进范围）
+ *  f = 一半弃一半跟（跟注频率 50%），h = 一半弃一半加注（跟注频率 0，V1.44.1 新增），
+ *  n = 总是弃牌（不进范围）
+ *  注：来源的「Half raise X, half all-in」（如 AKo）两支都是加注，归入 r；
+ *      「Half fold, half raise」归入 h，不能塞进 f（f 是「半弃半跟」）。
  *  键：牌面标签（AA / AKs / KQo …） */
 export const V3BET_PROFILES = {
   // BTN 面对 BB 3bet（盲注 3bet → 防守方可以很松地平跟）
   'BTN>BB': {
-    r: ['KK', 'AKs'],
+    /* V1.44.1：来源「Half raise to 28bb, half all-in: AKo」漏录 → AKo 曾被兜底判 100% 弃牌 */
+    r: ['KK', 'AKs', 'AKo'],
     c: ['TT', '99', '88', '77', '66', 'AQs', 'AJs', 'ATs', 'A9s', 'A8s', 'A7s', 'A6s', 'A5s', 'A4s',
       'KQs', 'KJs', 'KTs', 'K9s', 'K6s', 'QJs', 'QTs', 'Q9s', 'JTs', 'J9s', 'T9s', 'T8s', '76s', '54s', 'AQo', 'KQo'],
     m: ['AA', 'QQ', 'AJo'],
     s: ['JJ', 'A3s'],
     f: ['55', '44', '33', 'A2s', 'K8s', '98s', '87s', '65s', 'KJo'],
+    h: [],
     n: []
   },
   // BTN 面对 SB 3bet（SB 3bet 极紧 → 防守方平跟更少、更多 4bet）
   'BTN>SB': {
-    r: ['KK', 'AKs'],
+    r: ['KK', 'AKs', 'AKo'],
     c: ['99', '88', '77', '66', '55', '44', '33', '22', 'AQs', 'AJs', 'ATs', 'A9s', 'A8s', 'A7s', 'A3s',
       'KQs', 'KJs', 'KTs', 'K9s', 'K6s', 'QJs', 'QTs', 'Q9s', 'JTs', 'J9s', 'T9s', 'T8s', '98s', '87s', '76s', '65s', '54s', 'AQo', 'AJo', 'KQo'],
     m: ['AA', 'QQ', 'TT'],
     s: ['JJ', 'A5s', 'A4s'],
     f: ['A6s', 'K8s', 'J8s', 'KJo'],
+    h: ['ATo'],
     n: []
   },
   // CO 面对 BTN 3bet（后位 3bet 最紧 → 防守方几乎只能弃或加注）
   'CO>BTN': {
-    r: ['AA', 'KK', 'QQ', 'AKs'],
+    r: ['AA', 'KK', 'QQ', 'AKs', 'AKo'],
     c: ['99', '88', '77', '66', '44', '33', '22', 'AQs', 'AJs', 'KQs', 'QTs', 'JTs', '76s', '65s', '54s'],
     m: ['TT', 'ATs', 'A8s', 'A5s', 'A4s', 'KJs', 'KTs', 'K9s', 'QJs', 'AQo'],
     s: ['JJ'],
     f: ['55', 'A9s', 'T9s'],
+    h: [],
     n: []
   },
   // CO 面对 SB 3bet
@@ -946,6 +954,7 @@ export const V3BET_PROFILES = {
     m: ['AA', 'KK', 'QQ', 'AKs', 'A8s', 'AQo'],
     s: ['AKo'],
     f: ['88', '77', '66', '33', '22', 'A9s', 'A7s', 'K9s', 'K6s', 'T9s', '87s', '76s', 'KQo'],
+    h: ['K5s'],
     n: []
   },
   /* 早期位（UTG/LJ/HJ/MP）开池面对 3bet：fold-heavy，防守范围最窄。
@@ -1012,6 +1021,8 @@ function v3betWeights(profile) {
   put(profile.m, 0.5);
   put(profile.s, 0.5);
   put(profile.r, 0);
+  /* V1.44.1：h（半弃半加）从不平跟，权重与 r 同为 0 */
+  put(profile.h || [], 0);
   put(profile.n, 0);
   return w;
 }
@@ -1194,7 +1205,7 @@ export function buildCall3BetRangeMatrix(hand, decisionIndex = Infinity, opts = 
    * （旧排序用牌力强度序，AQo/AJo/KQo 这类组合数多的类别恒被排到末尾）。 */
   const profile = v3betProfile(info.openerPos, info.reraiserPos);
   const weights = v3betWeights(profile);
-  const excluded = new Set(profile.r);
+  const excluded = new Set([...profile.r, ...(profile.h || [])]);
   let matrix = emptyMatrix();
   const used = [];
   let acc = 0;

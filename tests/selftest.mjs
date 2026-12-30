@@ -2797,9 +2797,11 @@ console.log('\n[45] V1.40 位置对应对表 + 范围随街更新 + 隐含赔率
     const html = PU.practiceRangeGridHtml(P.optionRange(q, 1), q.handLabel, 'raise');
     const callHtml = PU.practiceRangeGridHtml(P.optionRange(q, 1), q.handLabel, 'call');
     const foldHtml = PU.practiceRangeGridHtml(P.optionRange(q, 0), q.handLabel, 'fold');
-    ok('[V1.43] 范围热力图无 NaN 背景且三档色值与频率面板同源',
+    /* V1.44.1：练习范围图配色改为红=加注 / 绿=跟注 / 灰=弃牌（对齐用户提供的参考图），
+     * 跟注色由蓝 rgb(59,91,219) 调整为绿 rgb(31,157,85)。主复盘页频率面板不变。 */
+    ok('[V1.43] 范围热力图无 NaN 背景且三档色值正确（红加注/绿跟注/灰弃牌）',
       !html.includes('NaN') && html.includes('rgb(217,43,43)') &&
-      callHtml.includes('rgb(59,91,219)') && foldHtml.includes('rgb(107,119,135)') &&
+      callHtml.includes('rgb(31,157,85)') && foldHtml.includes('rgb(107,119,135)') &&
       g.status !== 'wrong');
     const f = P.optionRange(q, 0), r = P.optionRange(q, 1);
     ok('[V1.43] RFI 弃牌范围覆盖全牌堆，加注与弃牌组合数之和 = 1326',
@@ -2872,6 +2874,50 @@ console.log('\n[45] V1.40 位置对应对表 + 范围随街更新 + 隐含赔率
     const map = PU.practiceMapHtml(mk(19, 25));
     ok('[V1.43] 课程地图显示 x/20 通关进度与已通过标记',
       map.includes('通关 19/20') && !map.includes('已通过</span>') && PU.practiceMapHtml(mk(20, 25)).includes('已通过</span>'));
+  }
+
+  /* V1.44.1：来源图谱漏录修复 + 配色 / 9 人桌 / 自动推进文案 */
+  {
+    /* ① RangeConverter 9-max 100bb「Half raise X, half all-in: AKo」三处漏录已补齐 */
+    const V3 = P.V3BET_PROFILES;
+    ok('[V1.44.1] AKo 补进 BTN>BB / BTN>SB / CO>BTN 的 r 档（不再兜底全弃牌）',
+      ['BTN>BB', 'BTN>SB', 'CO>BTN'].every(k => V3[k].r.includes('AKo') && !V3[k].c.includes('AKo')));
+    for (const id of ['vs3-btn-bb', 'vs3-btn-sb', 'vs3-co-btn']) {
+      const q = P.generateQuestion(P.LESSONS.find(l => l.id === id), 0);
+      const vec = q.chart.vectors.get('AKo');
+      const g = P.gradeAnswer({ ...q, handLabel: 'AKo' }, q.options.length - 1);
+      ok(`[V1.44.1] ${id} AKo=100% 4bet 且判「正确」`,
+        vec && vec[0] === 0 && vec[vec.length - 1] === 1 && g.status === 'correct', JSON.stringify(vec));
+    }
+    /* ② 「Half fold, half raise」独立成档 h，不塞进 f（半弃半跟） */
+    ok('[V1.44.1] 「半弃半加」h 档独立于 f 档（ATo / K5s）',
+      V3['BTN>SB'].h.includes('ATo') && !V3['BTN>SB'].f.includes('ATo') &&
+      V3['CO>BB'].h.includes('K5s') && !V3['CO>BB'].f.includes('K5s'));
+    const qSB = P.generateQuestion(P.LESSONS.find(l => l.id === 'vs3-btn-sb'), 0);
+    const qBB = P.generateQuestion(P.LESSONS.find(l => l.id === 'vs3-co-bb'), 0);
+    ok('[V1.44.1] ATo / K5s 为 50% 弃牌 + 50% 4bet（跟注 0%）',
+      JSON.stringify(qSB.chart.vectors.get('ATo')) === JSON.stringify([0.5, 0, 0.5]) &&
+      JSON.stringify(qBB.chart.vectors.get('K5s')) === JSON.stringify([0.5, 0, 0.5]));
+
+    /* ③ 练习答题页：红/绿/灰配色 + 9 人桌一圈座位 + 自动推进文案 */
+    const q = P.generateQuestion(P.LESSONS.find(l => l.id === 'vs3-btn-bb'), 0);
+    const g = P.gradeAnswer(q, 0);
+    const h = PU.practiceDrillHtml({ mastery: {}, mistakes: [] }, { index: 0, rangeIdx: 0 }, q, g);
+    const tabs = [...h.matchAll(/<i style="background:(#[0-9a-f]{6})"><\/i>([^<]+)/g)].map(m => m[1]);
+    ok('[V1.44.1] 范围图例为灰弃牌 / 绿跟注 / 红加注',
+      tabs[0] === '#6b7787' && tabs[1] === '#1f9d55' && tabs[2] === '#d92b2b', JSON.stringify(tabs));
+    const seatCount = (h.match(/class="pr-seat(?:\s|")/g) || []).length;
+    ok('[V1.44.1] 牌桌渲染 9 人桌一圈座位并标出 Hero/对手',
+      seatCount === 9 && h.includes('pr-seat is-hero') && h.includes('pr-seat is-villain'), `座位数 ${seatCount}`);
+    const btnSeat = h.match(/grid-column:5;grid-row:3[^>]*>[\s\S]*?<div class="pr-seat-act">([^<]*)<\/div>/);
+    ok('[V1.44.1] BTN 座位显示「加注至 2.5」、BB 显示「加注至 8.5」',
+      !!btnSeat && btnSeat[1].includes('加注至 2.5') && h.includes('加注至 8.5'));
+    ok('[V1.44.1] 答对自动下一题 / 答错停留看解析的文案一致',
+      PU.practiceMapHtml({ mastery: {}, mistakes: [] }).includes('答对自动下一题') &&
+      PU.practiceDrillHtml({ mastery: {}, mistakes: [] }, { index: 0 }, q, null).includes('答错会停留展示解析'));
+    ok('[V1.44.1] parseQidTail 区分随机题种子与固定题题号',
+      PU.parseQidTail('rfi-btn#r777').random === true && PU.parseQidTail('rfi-btn#r777').seed === 777 &&
+      PU.parseQidTail('rfi-btn#7').seq === 7 && !PU.parseQidTail('rfi-btn#7').random);
   }
 }
 

@@ -2,16 +2,18 @@
  * 视觉语言对齐参考图：关卡地图（掌握度 / 训练价值 / 错题本 / 解锁）、
  * 深色牌桌作答、即时对错反馈、每个选择对应的 13×13 手牌范围。
  */
-import { RANKS, SUIT_SYM, SUITS, classLabel, isRed } from './cards.js?v=1.44.0';
-import { LESSONS, LESSON_GROUPS, masteryOf, isLessonUnlocked, isLessonPassed, optionRange, PASS_TARGET } from './practice.js?v=1.44.0';
+import { RANKS, SUIT_SYM, SUITS, classLabel, isRed } from './cards.js?v=1.44.1';
+import { LESSONS, LESSON_GROUPS, masteryOf, isLessonUnlocked, isLessonPassed, optionRange, PASS_TARGET } from './practice.js?v=1.44.1';
 
 const escv = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = v => (Number(v) * 100).toFixed(0) + '%';
 const pct1 = v => (Number(v) * 100).toFixed(1) + '%';
 
+/* V1.44.1：与参考图配色对齐 —— 红=加注 / 绿=跟注 / 灰=弃牌
+ * （旧版跟注为蓝色 #3b5bdb，与用户提供的 GTO 范围图视觉不一致） */
 const TONE = {
   fold: { solid: '#6b7787', name: '弃牌范围', desc: '选择「弃牌」时对应的手牌类别与频率' },
-  call: { solid: '#3b5bdb', name: '继续 / 跟注范围', desc: '选择「跟注 / 过牌」时对应的手牌类别与频率' },
+  call: { solid: '#1f9d55', name: '继续 / 跟注范围', desc: '选择「跟注 / 过牌」时对应的手牌类别与频率' },
   raise: { solid: '#d92b2b', name: '加注 / 下注范围', desc: '选择「加注 / 下注」时对应的手牌类别与频率' }
 };
 
@@ -29,7 +31,7 @@ function cardHtml(code) {
 /** 13×13 选项范围热力图：颜色深浅 = 该动作频率；黄框 = 当前手牌类别 */
 export function practiceRangeGridHtml(range, focusLabel, toneKey) {
   const tone = TONE[toneKey] || TONE.raise;
-  const base = toneKey === 'fold' ? [244, 246, 249] : toneKey === 'call' ? [235, 241, 255] : [255, 238, 238];
+  const base = toneKey === 'fold' ? [244, 246, 249] : toneKey === 'call' ? [234, 248, 240] : [255, 238, 238];
   // V1.43：十六进制色值必须按两位一组解析；旧版 \\d+ 对 #d92b2b 只截出 ["92","2"] 导致 NaN 背景
   const hex = tone.solid.replace('#', '');
   const solid = [0, 2, 4].map(k => parseInt(hex.slice(k, k + 2), 16));
@@ -83,7 +85,7 @@ export function practiceMapHtml(state) {
         </button>`;
       }).join('')}</div>`;
   }).join('');
-  return `<div class="page-head"><div><h1>GTO 练习</h1><p class="sub">像做题一样练翻前 3bet 与翻后 3bet 底池 · 每关随机发牌，答完即判对错并展示范围</p></div>
+  return `<div class="page-head"><div><h1>GTO 练习</h1><p class="sub">像做题一样练翻前 3bet 与翻后 3bet 底池 · 每关随机发牌，答对自动下一题，答错停留看解析</p></div>
     <div class="row" style="gap:6px">
       <button class="btn sm" data-act="pr_mistakes">错题本 ${mistakes ? `<b class="pr-wrong">${mistakes}</b>` : ''}</button>
       <button class="btn sm" data-act="pr_unlock">${state.unlockedAll ? '已解锁全部' : '解锁全部关卡'}</button>
@@ -94,7 +96,7 @@ export function practiceMapHtml(state) {
     <div><span>错题数</span><b class="${mistakes ? 'pr-wrong' : ''}">${mistakes}</b></div>
     <div><span>总正确率</span><b>${overall == null ? '--' : overall + '%'}</b></div>
   </div>
-  <div class="pr-note">通关规则：每个场景累计答对（含可接受混合）<b>${PASS_TARGET} 道题</b>才算通过并解锁下一关；每道题的牌谱随机生成，翻后牌面由本仓库求解器实时求解。混合策略下与最高频动作差 ≤2pp 的选择判为「可接受混合」。</div>
+  <div class="pr-note">通关规则：每个场景累计答对（含可接受混合）<b>${PASS_TARGET} 道题</b>才算通过并解锁下一关；每道题的牌谱随机生成，翻后牌面由本仓库求解器实时求解。混合策略下与最高频动作差 ≤2pp 的选择判为「可接受混合」。答对或可接受混合自动进入下一题，仅答错停留展示解析与范围。</div>
   ${groups}`;
 }
 
@@ -108,21 +110,78 @@ export function practiceLoadingHtml(lesson) {
   </div>`;
 }
 
-/** 简约牌桌（对齐参考图：深色台面 + 座位 + 底池 + 手牌 + 公共牌 + 行动摘要） */
+/** 9 人桌环形座位布局（顺时针：UTG→UTG+1→UTG+2→HJ→BTN→BB→SB→CO→LJ） */
+const RING_POS = [
+  { pos: 'UTG', c: 2, r: 1 }, { pos: 'UTG+1', c: 3, r: 1 }, { pos: 'UTG+2', c: 4, r: 1 },
+  { pos: 'LJ', c: 1, r: 2 },                                 { pos: 'HJ', c: 5, r: 2 },
+  { pos: 'CO', c: 1, r: 3 },                                 { pos: 'BTN', c: 5, r: 3 },
+  { pos: 'SB', c: 2, r: 4 },                                 { pos: 'BB', c: 4, r: 4 }
+];
+const ACT_NOUN = { FOLD: '弃牌', CHECK: '过牌', CALL: '跟注', BET: '下注', RAISE_TO: '加注至', ALLIN: '全下' };
+
+/** 逐条重放行动，还原桌面一圈每人的本街最近动作、累计投入与剩余后手
+ *  口径与 hand.js::deriveState 一致（含盲注、换街清零街内投入、RAISE_TO 为总投入）。 */
+function tableSeats(q) {
+  const h = q.hand;
+  const stackBB = Number(h.stackBB) || 100;
+  const sb = Number(h.stakes && h.stakes.sb) || 1;
+  const bb = Number(h.stakes && h.stakes.bb) || 2;
+  const seats = {};
+  for (const { pos } of RING_POS) seats[pos] = { invested: 0, streetInvest: 0, last: '', folded: false };
+  if (seats.SB) { seats.SB.invested = sb; seats.SB.streetInvest = sb; seats.SB.last = `盲注 ${sb}`; }
+  if (seats.BB) { seats.BB.invested = bb; seats.BB.streetInvest = bb; seats.BB.last = `盲注 ${bb}`; }
+  let street = 'PREFLOP', toCall = 1;
+  for (const a of (h.actions || [])) {
+    if (a.street && a.street !== street) {
+      street = a.street; toCall = 0;
+      for (const s of Object.values(seats)) { s.streetInvest = 0; s.last = ''; }
+    }
+    const e = seats[a.actor];
+    if (!e) continue;
+    const cur = e.streetInvest;
+    const amt = a.amountBB == null ? null : Number(a.amountBB);
+    let pay = 0;
+    if (a.type === 'CALL') pay = amt != null ? amt : toCall;
+    else if (a.type === 'BET') pay = amt || 0;
+    else if (a.type === 'RAISE_TO') pay = amt != null ? Math.max(0, amt - cur) : toCall;
+    else if (a.type === 'ALLIN') pay = amt != null ? Math.max(0, amt - cur) : Math.max(0, toCall);
+    pay = Math.max(0, Math.min(pay, stackBB - e.invested));
+    e.invested += pay; e.streetInvest += pay;
+    e.folded = a.type === 'FOLD';
+    e.last = (ACT_NOUN[a.type] || a.type) + (a.amountBB != null ? ' ' + Number(a.amountBB).toFixed(1) : '');
+    if (a.type === 'BET' || a.type === 'RAISE_TO' || a.type === 'ALLIN') {
+      const highest = Math.max(0, ...Object.values(seats).filter(s => s !== e).map(s => s.streetInvest));
+      toCall = Math.max(0, e.streetInvest - highest);
+    } else if (a.type === 'CALL') toCall = 0;
+  }
+  return { seats, stackBB };
+}
+
+/** 牌桌（V1.44.1：9 人桌一圈座位 + 底池 + 手牌 + 公共牌 + 行动摘要） */
 function practiceTableHtml(q) {
   const h = q.hand;
   const heroPos = h.positions.hero, villPos = h.positions.villain;
-  const last = (h.actions || []).slice(-4).map(a => {
-    const noun = { FOLD: '弃牌', CHECK: '过牌', CALL: '跟注', BET: '下注', RAISE_TO: '加注至', ALLIN: '全下' }[a.type] || a.type;
-    return `${a.actor} ${noun}${a.amountBB != null ? ' ' + Number(a.amountBB).toFixed(1) : ''}`;
-  }).join(' · ');
+  const { seats, stackBB } = tableSeats(q);
+  const last = (h.actions || []).slice(-4).map(a =>
+    `${a.actor} ${ACT_NOUN[a.type] || a.type}${a.amountBB != null ? ' ' + Number(a.amountBB).toFixed(1) : ''}`
+  ).join(' · ');
   const pot = q.meta && q.meta.pot != null ? q.meta.pot : null;
+  const seatHtml = ({ pos, c, r }) => {
+    const e = seats[pos] || { invested: 0, last: '', folded: false };
+    const isHero = pos === heroPos, isVill = pos === villPos;
+    const role = isHero ? '<span class="pr-seat-role">Hero</span>' : isVill ? '<span class="pr-seat-role is-vill">对手</span>' : '';
+    return `<div class="pr-seat${isHero ? ' is-hero' : isVill ? ' is-villain' : ''}${e.folded ? ' is-folded' : ''}"
+      style="grid-column:${c};grid-row:${r}" title="${escv(pos)}${isHero ? ' · Hero' : isVill ? ' · 对手' : ''}｜${escv(e.last || '未行动')}｜投入 ${e.invested.toFixed(1)} BB">
+      <div class="pr-seat-top"><b>${escv(pos)}</b>${role}<span class="pr-seat-stack">${(stackBB - e.invested).toFixed(1)}</span></div>
+      <div class="pr-seat-act">${escv(e.last || '未行动')}</div>
+    </div>`;
+  };
   return `<div class="pr-table">
-    <div class="pr-table-top"><span>${h.tableSize}max · 100bb · 常规桌</span><span>底池 <b>${pot == null ? '—' : Number(pot).toFixed(1) + ' BB'}</b></span></div>
+    <div class="pr-table-top"><span>${h.tableSize}max · 100bb · 常规桌 <span class="pr-seat-legend">座位数字 = 剩余后手 BB</span></span><span>底池 <b>${pot == null ? '—' : Number(pot).toFixed(1) + ' BB'}</b></span></div>
     <div class="pr-felt">
-      <div class="pr-seat pr-seat-villain"><span>${escv(villPos)} · 对手</span><b>100 BB</b></div>
-      <div class="pr-board">${q.board.length ? q.board.map(cardHtml).join('') : '<span class="pr-preflop">翻前 · 发牌阶段</span>'}</div>
-      <div class="pr-seat pr-seat-hero"><span>${escv(heroPos)} · Hero</span><b>100 BB</b></div>
+      <div class="pr-ring">${RING_POS.map(seatHtml).join('')}
+        <div class="pr-ring-center"><div class="pr-board">${q.board.length ? q.board.map(cardHtml).join('') : '<span class="pr-preflop">翻前 · 发牌阶段</span>'}</div></div>
+      </div>
     </div>
     <div class="pr-hero-cards">${q.heroCards.map(cardHtml).join('')}<span class="pr-hand-cls">${escv(q.handLabel)}</span></div>
     <div class="pr-action-log">${escv(last || '无人行动')}</div>
@@ -225,7 +284,7 @@ export function practiceDrillHtml(state, ui, q, grade) {
     <button class="btn primary" data-act="pr_next">练习下一手 →</button>
     <button class="btn" data-act="pr_retry">重看本题</button>
     <button class="btn ghost" data-act="pr_map">返回关卡</button>
-  </div>` : `<div class="pr-tip">提示：先自己判断，再点选动作。答题后会给出对错、GTO 频率与每个选择对应的手牌范围。</div>`}`;
+  </div>` : `<div class="pr-tip">提示：先自己判断，再点选动作。答对或可接受混合会自动进入下一题；答错会停留展示解析、GTO 频率与每个选择对应的手牌范围。</div>`}`;
 }
 
 /** 解析 qid 尾部 → { random, seed, seq }

@@ -1,24 +1,24 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.44.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.44.1';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.44.0';
+} from './hand.js?v=1.44.1';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.44.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.44.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.44.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.44.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.44.0';
-import { rangesForDecision } from './range-by-action.js?v=1.44.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.44.0';
-import { LESSONS, lessonById, generateQuestion, generateRandomQuestion, randomSeed, isLessonPassed, PASS_TARGET, gradeAnswer, loadPracticeState, savePracticeState, recordPracticeAnswer } from './practice.js?v=1.44.0';
-import { practiceMapHtml, practiceDrillHtml, practiceMistakesHtml, practiceLoadingHtml } from './practice-ui.js?v=1.44.0';
+} from './db.js?v=1.44.1';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.44.1';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.44.1';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.44.1';
+import { solverSizeOptions } from './ui-sizes.js?v=1.44.1';
+import { rangesForDecision } from './range-by-action.js?v=1.44.1';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.44.1';
+import { LESSONS, lessonById, generateQuestion, generateRandomQuestion, randomSeed, isLessonPassed, PASS_TARGET, gradeAnswer, loadPracticeState, savePracticeState, recordPracticeAnswer } from './practice.js?v=1.44.1';
+import { practiceMapHtml, practiceDrillHtml, practiceMistakesHtml, practiceLoadingHtml } from './practice-ui.js?v=1.44.1';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -129,7 +129,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.44.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.44.1', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -1193,7 +1193,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.44.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.44.1', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -2078,7 +2078,7 @@ function startRandomPostflop(lesson, seed) {
   render();
   const jobId = ++practiceJobId;
   let w;
-  try { w = new Worker(new URL('./practice.worker.js?v=1.44.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./practice.worker.js?v=1.44.1', import.meta.url), { type: 'module' }); }
   catch (e) { p.loading = false; toast('无法启动随机牌面求解 Worker'); return; }
   practiceWorker = w;
   const finish = (question, err) => {
@@ -2145,6 +2145,22 @@ function renderPractice(id = '') {
   }
   app.innerHTML = practiceDrillHtml(practiceState, p, p.question, p.grade);
 }
+/** 推进到下一道随机题（手动「练习下一手」与答对自动推进共用）
+ *  V1.44.1：抽出独立函数，保证两条入口的清状态 / 随机种子 / Worker 取消完全一致。 */
+function nextPracticeQuestion() {
+  const p = ui.practice;
+  const lesson = lessonById(p.lessonId);
+  if (!lesson) return;
+  cancelPracticeWorker();
+  p.index += 1; p.seed = randomSeed(); p.question = null; p.grade = null; p.rangeIdx = null;
+  p.fixed = false; /* V1.44：点「下一手」/自动推进一律重新随机 */
+  if (lesson.kind === 'postflop') startRandomPostflop(lesson, p.seed);
+  else {
+    p.question = generateRandomQuestion(lesson, p.seed);
+    if (!p.question) { p.fixed = true; p.question = generateQuestion(lesson, p.index); }
+    render();
+  }
+}
 function handlePracticeAct(act, ds) {
   const p = ui.practice;
   if (act === 'pr_open') {
@@ -2175,31 +2191,24 @@ function handlePracticeAct(act, ds) {
     p.grade = g;
     /* V1.44：invalid 时 bestIndices 为空数组，rangeIdx 必须留 null（否则 UI 拿 ranges[undefined]） */
     p.rangeIdx = Array.isArray(g.bestIndices) && g.bestIndices.length ? g.bestIndices[0] : null;
+    /* V1.44.1：答对 / 可接受混合 → 直接推进下一题（不渲染解析页，避免闪烁）；
+     * 只有「错误」与「未计分」停留展示解析、频率与范围图。 */
+    if (g.status === 'correct' || g.status === 'mixed') {
+      if (!before && isLessonPassed(practiceState, p.lessonId)) {
+        toast(`本关已通过（${PASS_TARGET}/${PASS_TARGET}），下一关已解锁`);
+      }
+      nextPracticeQuestion();
+      return;
+    }
     render();
     if (g.status === 'invalid') {
       toast('本题数据异常，未计分。请点「练习下一手」重新抽题。');
       return;
     }
-    if (!before && isLessonPassed(practiceState, p.lessonId)) {
-      toast(`本关已通过（${PASS_TARGET}/${PASS_TARGET}），下一关已解锁`);
-    }
     return;
   }
   if (act === 'pr_range') { p.rangeIdx = Number(ds.v); render(); return; }
-  if (act === 'pr_next') {
-    const lesson = lessonById(p.lessonId);
-    if (!lesson) return;
-    cancelPracticeWorker();
-    p.index += 1; p.seed = randomSeed(); p.question = null; p.grade = null; p.rangeIdx = null;
-    p.fixed = false; /* V1.44：点「下一手」一律重新随机 */
-    if (lesson.kind === 'postflop') startRandomPostflop(lesson, p.seed);
-    else {
-      p.question = generateRandomQuestion(lesson, p.seed);
-      if (!p.question) { p.fixed = true; p.question = generateQuestion(lesson, p.index); }
-      render();
-    }
-    return;
-  }
+  if (act === 'pr_next') { nextPracticeQuestion(); return; }
   if (act === 'pr_retry') { p.grade = null; p.rangeIdx = null; render(); return; }
   if (act === 'pr_replay') {
     const lesson = lessonById(ds.lesson);
@@ -2909,7 +2918,7 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.44.0 · 翻前 / 翻后 · GTO 练习';
+  $('#versionTag').textContent = 'V1.44.1 · 翻前 / 翻后 · GTO 练习';
   render();
   // V1.43.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。

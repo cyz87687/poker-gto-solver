@@ -643,11 +643,22 @@ canvas{max-width:100%;display:block}
 .pr-table{background:#101b1c;border:1px solid #1d3434;border-radius:13px;overflow:hidden;margin-bottom:12px;color:#e9f3ef}
 .pr-table-top{display:flex;justify-content:space-between;padding:8px 14px;font-size:11px;color:#8aa9a4;border-bottom:1px solid #1d3434}
 .pr-table-top b{color:#6ee0c8;font-variant-numeric:tabular-nums}
-.pr-felt{position:relative;min-height:190px;background:radial-gradient(ellipse at 50% 45%,#1c4b42 0%,#12342f 62%,#0e2623 100%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px 12px}
-.pr-seat{background:rgba(12,24,24,.78);border:1px solid #315a53;border-radius:8px;padding:4px 10px;font-size:11px;display:flex;gap:8px;align-items:center;color:#9dc0b9}
-.pr-seat b{color:#6ee0c8;font-variant-numeric:tabular-nums}
-.pr-seat-hero{border-color:#28d0b4;box-shadow:0 0 0 2px rgba(40,208,180,.18)}
-.pr-board{display:flex;gap:6px;align-items:center;min-height:48px}
+/* V1.44.1：9 人桌一圈座位（中央为公共牌，座位数字 = 剩余后手 BB） */
+.pr-felt{position:relative;background:radial-gradient(ellipse at 50% 45%,#1c4b42 0%,#12342f 62%,#0e2623 100%);padding:12px}
+.pr-ring{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));grid-template-rows:repeat(4,auto);gap:6px;align-items:center}
+.pr-ring-center{grid-column:2/5;grid-row:2/4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:118px}
+.pr-seat{background:rgba(12,24,24,.82);border:1px solid #315a53;border-radius:8px;padding:4px 7px;font-size:10.5px;color:#9dc0b9;min-width:0;overflow:hidden}
+.pr-seat-top{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.pr-seat-top b{color:#d7ebe5;font-size:11px}
+.pr-seat-role{font-size:9px;background:rgba(255,216,77,.16);color:#ffd84d;border-radius:3px;padding:0 3px}
+.pr-seat-role.is-vill{background:rgba(217,43,43,.18);color:#ff9b9b}
+.pr-seat-stack{margin-left:auto;color:#6ee0c8;font-variant-numeric:tabular-nums;font-size:10px}
+.pr-seat-act{font-size:9.5px;color:#8aa9a4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.pr-seat.is-hero{border-color:#28d0b4;box-shadow:0 0 0 2px rgba(40,208,180,.18)}
+.pr-seat.is-villain{border-color:#e0a94b;box-shadow:0 0 0 2px rgba(224,169,75,.14)}
+.pr-seat.is-folded{opacity:.5}
+.pr-seat-legend{opacity:.7;margin-left:4px;font-size:10px}
+.pr-board{display:flex;gap:6px;align-items:center;justify-content:center;min-height:48px}
 .pr-preflop{font-size:13px;color:#6f9c94;letter-spacing:2px}
 .pr-hero-cards{display:flex;gap:6px;align-items:center;justify-content:center;padding:9px 12px;background:#0b1617;border-top:1px solid #1d3434}
 .pr-card{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-width:36px;height:44px;border-radius:6px;background:#fff;color:#17202c;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;font-weight:700;line-height:1;box-shadow:0 2px 5px rgba(0,0,0,.25)}
@@ -716,4 +727,10 @@ canvas{max-width:100%;display:block}
   .pr-range-body{grid-template-columns:1fr}
   .pr-grid-wrap{max-width:100%;overflow-x:auto}
   .pr-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pr-ring{gap:4px}
+  .pr-seat{padding:3px 4px}
+  .pr-seat-top b{font-size:10px}
+  .pr-seat-act,.pr-seat-stack{font-size:8.5px}
+  .pr-seat-role,.pr-seat-legend{display:none}
+  .pr-ring-center{min-height:90px}
 }
