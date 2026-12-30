@@ -1,24 +1,24 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.43.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.44.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.43.0';
+} from './hand.js?v=1.44.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.43.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.43.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.43.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.43.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.43.0';
-import { rangesForDecision } from './range-by-action.js?v=1.43.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.43.0';
-import { LESSONS, lessonById, generateQuestion, generateRandomQuestion, randomSeed, isLessonPassed, PASS_TARGET, gradeAnswer, loadPracticeState, savePracticeState, recordPracticeAnswer } from './practice.js?v=1.43.0';
-import { practiceMapHtml, practiceDrillHtml, practiceMistakesHtml, practiceLoadingHtml } from './practice-ui.js?v=1.43.0';
+} from './db.js?v=1.44.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.44.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.44.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.44.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.44.0';
+import { rangesForDecision } from './range-by-action.js?v=1.44.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.44.0';
+import { LESSONS, lessonById, generateQuestion, generateRandomQuestion, randomSeed, isLessonPassed, PASS_TARGET, gradeAnswer, loadPracticeState, savePracticeState, recordPracticeAnswer } from './practice.js?v=1.44.0';
+import { practiceMapHtml, practiceDrillHtml, practiceMistakesHtml, practiceLoadingHtml } from './practice-ui.js?v=1.44.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -51,7 +51,10 @@ function applyManualEdits(h, edits) {
 }
 
 let wizard = null;
-let ui = { wizTab: 'wizard', resTab: null, period: 'all', filters: { sign: 'all', type: 'all', q: '' }, lib: { q: '', tag: '', fav: false }, act: { street: null, actor: null, bulk: false }, practice: { index: 0, question: null, grade: null, rangeIdx: null, view: 'map', loading: false, seed: null, replaySeed: null, replaySeq: null } };
+/* V1.44（P2）：两处重复的 practice 字面量收敛为工厂函数，避免新增字段时漏改一处。
+ * fixed = 强制走确定性固定题（仅「错题本重做无 seed 的固定题」用），默认 false = 随机发牌。 */
+const newPracticeUi = () => ({ index: 0, question: null, grade: null, rangeIdx: null, view: 'map', loading: false, seed: null, replaySeed: null, replaySeq: null, fixed: false });
+let ui = { wizTab: 'wizard', resTab: null, period: 'all', filters: { sign: 'all', type: 'all', q: '' }, lib: { q: '', tag: '', fav: false }, act: { street: null, actor: null, bulk: false }, practice: newPracticeUi() };
 let practiceState = loadPracticeState();
 let pendingPick = null;
 let previewResult = null;
@@ -126,7 +129,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.43.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.44.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -1190,7 +1193,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.43.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.44.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -2075,7 +2078,7 @@ function startRandomPostflop(lesson, seed) {
   render();
   const jobId = ++practiceJobId;
   let w;
-  try { w = new Worker(new URL('./practice.worker.js?v=1.43.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./practice.worker.js?v=1.44.0', import.meta.url), { type: 'module' }); }
   catch (e) { p.loading = false; toast('无法启动随机牌面求解 Worker'); return; }
   practiceWorker = w;
   const finish = (question, err) => {
@@ -2116,7 +2119,13 @@ function renderPractice(id = '') {
   if (p.lessonId !== lesson.id) {
     cancelPracticeWorker();
     p.lessonId = lesson.id; p.index = p.replaySeq != null ? p.replaySeq : 0;
-    p.seed = p.replaySeed != null ? p.replaySeed : null;
+    /* V1.44（P1-8）：进入关卡的**首题也必须随机**。
+     * 旧实现 `p.seed = replaySeed ?? null` → pr_open 从未设 seed → 首题恒走
+     * generateQuestion(lesson, p.index) 固定题（实测进入 rfi-btn 恒得 Q6s/Qc6c，
+     * 清缓存重开也一样），违背「每个场景的牌谱需要随机生成」。
+     * 唯一需要确定性的场景是「错题本重做无 seed 的固定题」→ fixed=true。 */
+    p.fixed = p.replaySeed == null && p.replaySeq != null;
+    p.seed = p.replaySeed != null ? p.replaySeed : (p.fixed ? null : randomSeed());
     p.replaySeed = null; p.replaySeq = null;
     p.question = null; p.grade = null; p.rangeIdx = null;
   }
@@ -2126,8 +2135,13 @@ function renderPractice(id = '') {
       startRandomPostflop(lesson, p.seed != null ? p.seed : randomSeed());
       return;
     }
-    if (p.seed != null) p.question = generateRandomQuestion(lesson, p.seed);
-    else { p.question = generateQuestion(lesson, p.index); p.seed = p.question ? p.question.seed : null; }
+    if (p.fixed) {
+      p.question = generateQuestion(lesson, p.index);
+      p.seed = p.question ? (p.question.seed != null ? p.question.seed : null) : null;
+    } else {
+      p.question = generateRandomQuestion(lesson, p.seed != null ? p.seed : randomSeed());
+      if (!p.question) { p.fixed = true; p.question = generateQuestion(lesson, p.index); }
+    }
   }
   app.innerHTML = practiceDrillHtml(practiceState, p, p.question, p.grade);
 }
@@ -2136,11 +2150,14 @@ function handlePracticeAct(act, ds) {
   if (act === 'pr_open') {
     cancelPracticeWorker();
     p.question = null; p.grade = null; p.rangeIdx = null; p.seed = null; p.loading = false;
+    /* V1.44（P1-8）：从地图进入 → 首题随机（fixed=false），旧实现靠 seed=null 走固定题 */
+    p.fixed = false; p.replaySeed = null; p.replaySeq = null;
     go('practice/' + ds.id); return;
   }
   if (act === 'pr_map') {
     cancelPracticeWorker();
     p.question = null; p.grade = null; p.rangeIdx = null; p.seed = null; p.loading = false;
+    p.fixed = false; p.replaySeed = null; p.replaySeq = null;
     go('practice'); return;
   }
   if (act === 'pr_mistakes') { cancelPracticeWorker(); go('practice/mistakes'); return; }
@@ -2155,8 +2172,14 @@ function handlePracticeAct(act, ds) {
     const before = isLessonPassed(practiceState, p.lessonId);
     const g = gradeAnswer(p.question, Number(ds.v));
     practiceState = recordPracticeAnswer(practiceState, p.question, g);
-    p.grade = g; p.rangeIdx = g.bestIndices[0];
+    p.grade = g;
+    /* V1.44：invalid 时 bestIndices 为空数组，rangeIdx 必须留 null（否则 UI 拿 ranges[undefined]） */
+    p.rangeIdx = Array.isArray(g.bestIndices) && g.bestIndices.length ? g.bestIndices[0] : null;
     render();
+    if (g.status === 'invalid') {
+      toast('本题数据异常，未计分。请点「练习下一手」重新抽题。');
+      return;
+    }
     if (!before && isLessonPassed(practiceState, p.lessonId)) {
       toast(`本关已通过（${PASS_TARGET}/${PASS_TARGET}），下一关已解锁`);
     }
@@ -2168,8 +2191,13 @@ function handlePracticeAct(act, ds) {
     if (!lesson) return;
     cancelPracticeWorker();
     p.index += 1; p.seed = randomSeed(); p.question = null; p.grade = null; p.rangeIdx = null;
+    p.fixed = false; /* V1.44：点「下一手」一律重新随机 */
     if (lesson.kind === 'postflop') startRandomPostflop(lesson, p.seed);
-    else { p.question = generateRandomQuestion(lesson, p.seed); render(); }
+    else {
+      p.question = generateRandomQuestion(lesson, p.seed);
+      if (!p.question) { p.fixed = true; p.question = generateQuestion(lesson, p.index); }
+      render();
+    }
     return;
   }
   if (act === 'pr_retry') { p.grade = null; p.rangeIdx = null; render(); return; }
@@ -2178,8 +2206,17 @@ function handlePracticeAct(act, ds) {
     if (!lesson) return;
     cancelPracticeWorker();
     p.lessonId = null;
-    p.replaySeed = ds.seed != null ? Number(ds.seed) : null;
-    p.replaySeq = Math.max(0, Number(ds.seq) || 0);
+    /* V1.44（P2）：错题本现在**二选一**传参 —— 随机题只带 data-seed，固定题只带 data-seq
+     * （见 practice-ui.js parseQidTail）。旧实现 `Math.max(0, Number(ds.seq) || 0)` 在
+     * 随机题上恒得 0，若 seed 字段缺失（V1.42 的错题记录没存 seed）就被
+     * `replaySeed == null && replaySeq != null` 判成固定题 → 重做拿到的是第 1 题而非错题本身。
+     * 注意用 `!= null` 而非真值判断：seed=0 是合法种子。 */
+    p.replaySeed = ds.seed != null && ds.seed !== '' && Number.isFinite(Number(ds.seed)) ? Number(ds.seed) : null;
+    p.replaySeq = ds.seq != null && ds.seq !== '' && Number.isFinite(Number(ds.seq)) ? Math.max(0, Math.floor(Number(ds.seq))) : null;
+    if (p.replaySeed == null && p.replaySeq == null) {
+      toast('该错题记录已损坏，无法重做（缺少题号与种子）');
+      return;
+    }
     go('practice/' + lesson.id);
   }
 }
@@ -2832,7 +2869,7 @@ async function handleAct(act, ds, ev) {
     case 'clearAll': confirmDialog('清理全部本地数据', '此操作不可撤销：将删除全部对局、手牌、求解结果与设置。建议先导出 JSON 备份。若已开启云端同步，云端数据不会被删除，下次同步会重新拉回。', () => {
       commit(s => { const d = defaultState(); Object.keys(s).forEach(k => delete s[k]); Object.assign(s, d); });
       resetCloudSyncSeen();
-      wizard = null; ui = { wizTab: 'wizard', resTab: null, period: '30d', filters: { sign: 'all', type: 'all', q: '' }, lib: { q: '', tag: '', fav: false }, act: { street: null, actor: null, bulk: false }, practice: { index: 0, question: null, grade: null, rangeIdx: null, view: 'map', loading: false, seed: null, replaySeed: null, replaySeq: null } };
+      wizard = null; ui = { wizTab: 'wizard', resTab: null, period: '30d', filters: { sign: 'all', type: 'all', q: '' }, lib: { q: '', tag: '', fav: false }, act: { street: null, actor: null, bulk: false }, practice: newPracticeUi() };
       practiceState = loadPracticeState();
       go('dashboard'); toast('本地数据已清理');
     }, '确认清理'); break;
@@ -2872,7 +2909,7 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.43.0 · 翻前 / 翻后 · GTO 练习';
+  $('#versionTag').textContent = 'V1.44.0 · 翻前 / 翻后 · GTO 练习';
   render();
   // V1.43.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。

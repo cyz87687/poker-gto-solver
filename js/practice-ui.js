@@ -2,8 +2,8 @@
  * 视觉语言对齐参考图：关卡地图（掌握度 / 训练价值 / 错题本 / 解锁）、
  * 深色牌桌作答、即时对错反馈、每个选择对应的 13×13 手牌范围。
  */
-import { RANKS, SUIT_SYM, SUITS, classLabel, isRed } from './cards.js?v=1.43.0';
-import { LESSONS, LESSON_GROUPS, masteryOf, isLessonUnlocked, isLessonPassed, optionRange, PASS_TARGET } from './practice.js?v=1.43.0';
+import { RANKS, SUIT_SYM, SUITS, classLabel, isRed } from './cards.js?v=1.44.0';
+import { LESSONS, LESSON_GROUPS, masteryOf, isLessonUnlocked, isLessonPassed, optionRange, PASS_TARGET } from './practice.js?v=1.44.0';
 
 const escv = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = v => (Number(v) * 100).toFixed(0) + '%';
@@ -18,7 +18,10 @@ const TONE = {
 function cardHtml(code) {
   const s = String(code || '');
   const r = s[0], suit = s[1];
-  const sym = SUIT_SYM[SUITS.indexOf(suit)] || suit;
+  /* V1.44 修正：SUIT_SYM 在 cards.js 里是**对象** {c:'♣',d:'♦',h:'♥',s:'♠'}，不是数组。
+   * 旧实现 SUIT_SYM[SUITS.indexOf(suit)] 用数字下标取值恒为 undefined，回退到 `|| suit`
+   * → 全站练习页牌面渲染成字母（Q<small>c</small>），没有任何 ♠♥♦♣ 符号。 */
+  const sym = SUIT_SYM[suit] || suit;
   const red = isRed((SUITS.indexOf(suit)) * 13 + RANKS.indexOf(r));
   return `<span class="pr-card ${red ? 'red' : ''}">${escv(r)}<small>${escv(sym)}</small></span>`;
 }
@@ -123,6 +126,28 @@ function practiceTableHtml(q) {
     </div>
     <div class="pr-hero-cards">${q.heroCards.map(cardHtml).join('')}<span class="pr-hand-cls">${escv(q.handLabel)}</span></div>
     <div class="pr-action-log">${escv(last || '无人行动')}</div>
+  </div>${solverConvergenceHtml(q)}`;
+}
+
+/** V1.44（P1-11）：如实标注本题求解的收敛程度。
+ *  旧实现完全不展示可剥削度 —— 河牌题在 5 万次迭代下可剥削度 134~182 mbb（目标 <1 mbb），
+ *  用户却看到「GTO 主策略」并据此学习。现按分级提示：未收敛 / 近似收敛时明确告知策略仅供参考。 */
+function solverConvergenceHtml(q) {
+  const s = q && q.meta && q.meta.solver;
+  if (!s || s.exploitabilityMbb == null) return '';
+  const conv = s.convergence || { level: 'ok', text: '—' };
+  const mbb = Number(s.exploitabilityMbb);
+  const mbbText = mbb > 0 ? mbb.toFixed(1) : '≈0';
+  const target = s.targetMbb != null ? s.targetMbb : 1;
+  const hint = conv.level === 'bad'
+    ? '本题策略尚未收敛到 GTO 精度，频率与判分仅供参考，请结合范围图理解思路而非记忆具体百分比。'
+    : conv.level === 'warn'
+      ? '本题为近似收敛（受近似模型精度限制），主策略方向可信，边界手牌的具体频率可能有偏差。'
+      : '本题策略已收敛到可用精度。';
+  return `<div class="pr-conv is-${conv.level}">
+    <b>求解精度：${escv(conv.text)}</b>
+    <span>可剥削度 ${escv(mbbText)} mbb/hand（目标 &lt; ${escv(target)}）· 迭代 ${Number(s.iterations || 0).toLocaleString('en-US')} 次 · ${escv(String(s.durationMs || 0))} ms</span>
+    <span class="pr-conv-hint">${escv(hint)}</span>
   </div>`;
 }
 
@@ -131,16 +156,21 @@ export function practiceDrillHtml(state, ui, q, grade) {
   if (!q) return `<div class="card"><h2>题目不可用</h2><p class="small muted">请返回课程地图重新选择关卡。</p><button class="btn" data-act="pr_map">返回地图</button></div>`;
   const m = masteryOf(state, q.lessonId);
   const ranges = q.options.map((_, i) => optionRange(q, i));
-  const activeIdx = (ui.rangeIdx != null && ranges[ui.rangeIdx]) ? ui.rangeIdx : (grade ? grade.bestIndices[0] : 0);
-  const shownRange = ranges[activeIdx];
-  const activeTone = q.options[activeIdx].freqKey;
-  const freqOf = i => (grade ? grade.freqs[i] : null);
+  /* V1.44：grade 可能是 `invalid`（向量缺失 / 全零 / 选项越界），此时 bestIndices 为空数组，
+   * 旧实现 `ranges[grade.bestIndices[0]]` = ranges[undefined] = undefined → shownRange 崩、
+   * `q.options[undefined].freqKey` 抛 TypeError。统一做下标兜底。 */
+  const bestIdx = grade && Array.isArray(grade.bestIndices) && grade.bestIndices.length ? grade.bestIndices[0] : 0;
+  const activeIdx = (ui.rangeIdx != null && ranges[ui.rangeIdx]) ? ui.rangeIdx : bestIdx;
+  const shownRange = ranges[activeIdx] || ranges[0];
+  const activeTone = (q.options[activeIdx] || q.options[0]).freqKey;
+  const freqOf = i => (grade && grade.freqs ? grade.freqs[i] : null);
 
   const verdict = grade ? ({
     correct: { cls: 'ok', icon: '✓', text: '正确' },
     mixed: { cls: 'mix', icon: '◐', text: '可接受混合' },
-    wrong: { cls: 'bad', icon: '✕', text: '错误' }
-  }[grade.status]) : null;
+    wrong: { cls: 'bad', icon: '✕', text: '错误' },
+    invalid: { cls: 'mix', icon: '!', text: '未计分' }
+  }[grade.status] || { cls: 'mix', icon: '!', text: '未计分' }) : null;
 
   const optionCards = q.options.map((opt, i) => {
     const f = freqOf(i);
@@ -198,6 +228,29 @@ export function practiceDrillHtml(state, ui, q, grade) {
   </div>` : `<div class="pr-tip">提示：先自己判断，再点选动作。答题后会给出对错、GTO 频率与每个选择对应的手牌范围。</div>`}`;
 }
 
+/** 解析 qid 尾部 → { random, seed, seq }
+ *
+ *  V1.44（P2）修正：qid 有两种形态，尾部语义完全不同 ——
+ *   · 固定题 `${lessonId}#${idx}`  → idx 是关卡内题号（0,1,2…）
+ *   · 随机题 `${lessonId}#r${seed}` → seed 是 32 位无符号种子
+ *  旧实现 `Number(String(qid).split('#')[1]) || 0` 把两种尾部一起丢给 Number：
+ *  `Number('r777')` = NaN → `|| 0` → **随机题恒得 seq=0**。当错题条目的 `seed` 字段缺失时
+ *  （V1.42 的错题记录根本没存 seed，见 git 7b090d6:js/practice.js:562），
+ *  app.js 的 `p.replaySeed == null && p.replaySeq != null` 判成固定题 →
+ *  点「重做本题」拿到的是 `generateQuestion(lesson, 0)`，**与错题本里记的手牌/牌面完全无关**。
+ *
+ *  现规则：尾部带 `r` 前缀 = 随机题，seed 从 qid 直接还原（不依赖 seed 字段是否丢失）；
+ *  纯数字 = 固定题，seq 从 qid 还原。
+ */
+export function parseQidTail(qid) {
+  const tail = String(qid == null ? '' : qid).split('#')[1];
+  if (tail == null || tail === '') return { random: false, seed: null, seq: 0 };
+  if (/^r\d+$/.test(tail)) return { random: true, seed: Number(tail.slice(1)) >>> 0, seq: 0 };
+  if (/^\d+$/.test(tail)) return { random: false, seed: null, seq: Number(tail) };
+  /* 未知形态：按固定题 seq=0 兜底（与旧行为一致），但不再静默把随机题当固定题 */
+  return { random: false, seed: null, seq: 0 };
+}
+
 /** 错题本 */
 export function practiceMistakesHtml(state) {
   const list = state.mistakes || [];
@@ -205,14 +258,22 @@ export function practiceMistakesHtml(state) {
     <button class="btn sm ghost" data-act="pr_map">← 返回地图</button></div>
   ${list.length ? `<div class="pr-mistake-list">${list.map(x => {
     const l = LESSONS.find(z => z.id === x.lessonId);
-    const seq = Number(String(x.qid || '').split('#')[1]) || 0;
+    /* V1.44：seed 优先取记录字段（兼容旧数据），缺失或非法时从 qid 尾部还原 */
+    const t = parseQidTail(x.qid);
+    const stored = x.seed != null && x.seed !== '' && Number.isFinite(Number(x.seed)) ? Number(x.seed) : null;
+    const seed = stored != null ? stored : t.seed;
+    const isRandom = seed != null || t.random;
+    const seq = t.seq;
     const names = Array.isArray(x.optionLabels) && x.optionLabels.length ? x.optionLabels : [];
     const nameOf = i => names[i] || ({ 0: '弃牌 / 过牌', 1: '跟注 / 加注', 2: '加注' }[i] || String(i));
     const corr = (x.correct || []).map(nameOf).join(' 或 ');
-    const seedAttr = x.seed != null ? ` data-seed="${escv(x.seed)}"` : '';
+    /* 随机题只传 data-seed（传 data-seq 会被 app.js 的固定题分支抢走）；固定题只传 data-seq */
+    const replayAttr = isRandom
+      ? ` data-seed="${escv(seed)}"`
+      : ` data-seq="${seq}"`;
     const boardTxt = (x.board || []).length ? ` · 牌面 ${x.board.join(' ')}` : '';
-    return `<button class="pr-mistake" data-act="pr_replay" data-lesson="${escv(x.lessonId)}" data-seq="${seq}"${seedAttr}>
-      <div class="pr-mk-top"><b>${escv(l ? l.title : x.lessonTitle)}</b><span class="tiny muted">${x.seed != null ? '随机题' : '第 ' + (seq + 1) + ' 题'}</span></div>
+    return `<button class="pr-mistake" data-act="pr_replay" data-lesson="${escv(x.lessonId)}"${replayAttr}>
+      <div class="pr-mk-top"><b>${escv(l ? l.title : x.lessonTitle)}</b><span class="tiny muted">${isRandom ? '随机题' : '第 ' + (seq + 1) + ' 题'}</span></div>
       <div class="pr-mk-cards">${(x.heroCards || []).map(cardHtml).join('')} <span class="pr-hand-cls">${escv(x.handLabel)}</span></div>
       <div class="pr-mk-txt">你的选择：<b class="pr-wrong">${escv(nameOf(x.chosen))}</b> · 应选：<b>${escv(corr)}</b>${escv(boardTxt)}</div>
       <div class="pr-mk-go">重做本题 →</div>

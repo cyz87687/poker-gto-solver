@@ -1,7 +1,7 @@
 /* hand.js —— HH v1 牌谱解析、行动流状态机校验、决策点推导、序列化
  * 纯逻辑模块，无 DOM 依赖。
  */
-import { parseCard, parseCardList, cardStr, presetMatrix, emptyMatrix, handClassOfCards } from './cards.js?v=1.43.0';
+import { parseCard, parseCardList, cardStr, presetMatrix, emptyMatrix, handClassOfCards } from './cards.js?v=1.44.0';
 
 export const STREETS = ['PREFLOP', 'FLOP', 'TURN', 'RIVER'];
 export const POS6 = ['UTG', 'MP', 'CO', 'BTN', 'SB', 'BB'];
@@ -743,6 +743,11 @@ export function deriveState(hand, decisionIndex) {
   const heroOOP = heroIsOOP(hand);
   return {
     street, board, pot: Math.max(0.1, potUse), stack, facingBet,
+    /* V1.44 新增：本街**待跟注额**（与视角无关，= 最后一次下注/加注相对其他人的差额）。
+     * facingBet 是「Hero 视角」口径 —— 翻后只有 lastAggSide === 'villain' 才非 0，
+     * Hero 自己下注后 facingBet 恒为 0；但构造牌谱（practice-random.buildActions）
+     * 需要的是「下一个行动者该跟多少」，与视角无关，用它。纯增量字段，不改 facingBet 语义。 */
+    toCall: Math.max(0, toCall),
     heroOOP, oppChecked: !heroOOP && !facingBet,
     decisionIndex: n, lastStreet, totalInvest,
     rem: { hero: remOf('hero'), villain: remOf('villain') }, streetInv

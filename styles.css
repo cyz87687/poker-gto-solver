@@ -674,6 +674,13 @@ canvas{max-width:100%;display:block}
 .pr-v-hd{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px}
 .pr-verdict p{margin:6px 0 0;line-height:1.65}
 .pr-ev{margin-top:6px;font-size:11.5px;opacity:.9}
+/* V1.44（P1-11）：求解收敛度提示条 —— 未收敛 / 近似收敛时用警示色，避免把未收敛策略当 GTO 学 */
+.pr-conv{margin-top:10px;border-radius:10px;padding:9px 12px;border:1px solid var(--line);font-size:11.5px;line-height:1.6;display:flex;flex-direction:column;gap:2px}
+.pr-conv.is-ok{background:#f3f8f5;border-color:#cfe6d8;color:#2c5b40}
+.pr-conv.is-warn{background:#fff9ec;border-color:#f0dcae;color:#8a5a06}
+.pr-conv.is-bad{background:#fdf1f1;border-color:#f2c9c9;color:#a52020}
+.pr-conv b{font-size:12px}
+.pr-conv-hint{opacity:.85}
 .pr-range-card{padding:14px}
 .pr-range-hd h2{font-size:15px;margin:0}
 .pr-range-hd p{margin:2px 0 0}

@@ -100,19 +100,30 @@ function buildReq(sc, hand, heroCards = []) {
     board: sc.board.map(parseCard),
     heroCards: heroCards.map(parseCard), villainCards: [], deadCards: [],
     heroRange, villainRange: ranges.villain,
-    heroGateRange: ranges.heroGate ? ranges.heroGate.matrix : null,
+    /* V1.44（P1-12）：与 practice-random.js 同源修正 —— heroGateRange 直接用 heroRange
+     * （已是翻前应对档精确图谱），不再用 ranges.heroGate（位置预设 + 固定档位截断）。 */
+    heroGateRange: heroRange,
     villainRangeLocked: ranges.villainLevel > 0,
     villainRangePreNarrowed: ranges.widthInfo != null,
     rangeWidthInfo: ranges.widthInfo,
     pot: st.pot, stack: st.stack, facingBet: st.facingBet,
     heroOOP: st.heroOOP, oppChecked: st.oppChecked,
     sizes: sc.sizes, allowCheckRaise: false, preset: 'fast', mode: 'gto',
-    quality: 'daily', iterations: 80000, maxDurationMs: 1500,
+    quality: 'daily',
+    /* V1.44（P1-11 同源）：题库是**固化**的，必须一次解到位 —— 旧实现固定 80000 次，
+     * 实测转牌 44.1 mbb / 河牌 52.6 mbb（目标 <1 mbb），固化下来的却是未收敛策略。
+     * 预算与 practice-random.js 的 SOLVE_BUDGET_BY_STREET 对齐（离线生成，无实时性约束）。 */
+    iterations: sc.board.length >= 5 ? 2000000 : sc.board.length === 4 ? 2000000 : 600000,
+    maxDurationMs: 30000,
     userAction: null, decisionNode: `${st.street}|${sc.heroPos}|${st.facingBet > 0 ? 'vs_bet' : 'vs_check'}`
   };
   return { req, st, ranges };
 }
-const isRaiseType = t => t === 'BET' || t === 'RAISE_TO' || t === 'ALLIN';
+/* V1.44 修正：solver-core 的 actionList 产出 { type: 'RAISE', ... }（solver-core.js:115）。
+ * 旧实现漏掉 RAISE → 已污染固化题库：p3_turn_ip_k72t 的 raiseSplit 存为 [1]，
+ * 而 options 里 raiseIdx 有 2 个（长度不匹配 → 拆分频率落到错误档位）。
+ * 修法同 practice-random.js：补 RAISE + 按 options 下标取频率。 */
+const isRaiseType = t => t === 'BET' || t === 'RAISE_TO' || t === 'RAISE' || t === 'ALLIN';
 function optionsFromActions(acts) {
   return acts.map(a => {
     if (a.type === 'FOLD') return { key: 'fold', label: '弃牌', freqKey: 'fold', type: a.type };
@@ -260,9 +271,10 @@ for (const sc of SCENARIOS) {
     sizes: sc.sizes, pot: Math.round(st.pot * 10) / 10, facingBet: Math.round(st.facingBet * 10) / 10,
     options, grid, hands,
     raiseSplit: (() => {
-      const rs = base.actions.filter(a => isRaiseType(a.type)).map(a => a.freq || 0);
+      const idx = options.map((o, i) => o.freqKey === 'raise' ? i : -1).filter(i => i >= 0);
+      const rs = idx.map(i => (base.actions[i] && base.actions[i].freq) || 0);
       const s = rs.reduce((a, b) => a + b, 0);
-      return s > 0 ? rs.map(x => x / s) : rs;
+      return s > 0 ? rs.map(x => x / s) : idx.map(() => 1 / Math.max(1, idx.length));
     })(),
     meta: {
       source, iterations: base.iterations, exploitabilityMbb: base.exploitabilityMbb,

@@ -146,7 +146,7 @@ export const PRACTICE_BANK = {
      "type": "CALL"
     },
     {
-     "key": "RAISE",
+     "key": "raise",
      "label": "加注至 22.0 BB",
      "freqKey": "raise",
      "type": "RAISE"
@@ -172,8 +172,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -201,8 +201,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -229,8 +229,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.983,
-      "raise": 0.017,
+      "call": 0.998,
+      "raise": 0.002,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -243,8 +243,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -271,8 +271,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.654,
-      "raise": 0.346,
+      "call": 0.641,
+      "raise": 0.359,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -285,8 +285,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -313,8 +313,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.998,
-      "raise": 0.002,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -353,8 +353,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.665,
-      "raise": 0.335,
+      "call": 0.666,
+      "raise": 0.334,
       "main": "call",
       "mix": true,
       "n": 3,
@@ -366,8 +366,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -394,8 +394,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.488,
-      "raise": 0.512,
+      "call": 0.463,
+      "raise": 0.537,
       "main": "raise",
       "mix": true,
       "n": 4,
@@ -408,8 +408,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.998,
-      "raise": 0.002,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -435,8 +435,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.818,
-      "raise": 0.182,
+      "call": 0.82,
+      "raise": 0.18,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -449,8 +449,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.822,
-      "raise": 0.178,
+      "call": 0.82,
+      "raise": 0.18,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -463,8 +463,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.832,
-      "raise": 0.168,
+      "call": 0.833,
+      "raise": 0.167,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -490,8 +490,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.819,
-      "raise": 0.181,
+      "call": 0.82,
+      "raise": 0.18,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -547,8 +547,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.939,
-      "raise": 0.061,
+      "call": 0.94,
+      "raise": 0.06,
       "main": "call",
       "mix": false,
       "n": 12,
@@ -570,8 +570,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.654,
-      "raise": 0.346,
+      "call": 0.641,
+      "raise": 0.359,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -584,8 +584,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.819,
-      "raise": 0.181,
+      "call": 0.82,
+      "raise": 0.18,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -598,8 +598,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.654,
-      "raise": 0.346,
+      "call": 0.642,
+      "raise": 0.358,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -640,8 +640,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 12,
@@ -743,8 +743,8 @@ export const PRACTICE_BANK = {
     [
      {
       "fold": 0,
-      "call": 0.666,
-      "raise": 0.334,
+      "call": 0.667,
+      "raise": 0.333,
       "main": "call",
       "mix": true,
       "n": 3,
@@ -756,8 +756,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.654,
-      "raise": 0.346,
+      "call": 0.641,
+      "raise": 0.359,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -770,8 +770,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.989,
-      "raise": 0.011,
+      "call": 0.998,
+      "raise": 0.002,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -784,8 +784,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.989,
-      "raise": 0.011,
+      "call": 0.998,
+      "raise": 0.002,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -798,8 +798,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.989,
-      "raise": 0.011,
+      "call": 0.998,
+      "raise": 0.002,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -825,8 +825,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.658,
-      "raise": 0.342,
+      "call": 0.642,
+      "raise": 0.358,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -839,8 +839,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.823,
-      "raise": 0.177,
+      "call": 0.82,
+      "raise": 0.18,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -853,8 +853,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.827,
-      "raise": 0.173,
+      "call": 0.821,
+      "raise": 0.179,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -867,8 +867,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -881,8 +881,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -926,14 +926,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.0007,
+       "freq": 0.0001,
        "ev": 18.66
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.9993,
-       "ev": 29.61
+       "freq": 0.9999,
+       "ev": 32.08
       }
      ],
      "equityVsVillainRange": 0.863
@@ -960,7 +960,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
        "freq": 1,
-       "ev": 41.74
+       "ev": 43.44
       }
      ],
      "equityVsVillainRange": 0.974
@@ -1001,20 +1001,20 @@ export const PRACTICE_BANK = {
       {
        "type": "FOLD",
        "label": "弃牌",
-       "freq": 0.0867,
+       "freq": 0.087,
        "ev": 0
       },
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.9067,
+       "freq": 0.9092,
        "ev": 3.52
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.0066,
-       "ev": -3.86
+       "freq": 0.0038,
+       "ev": -4.71
       }
      ],
      "equityVsVillainRange": 0.517
@@ -1034,14 +1034,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.0139,
+       "freq": 0.0058,
        "ev": 16.84
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.9861,
-       "ev": 23.23
+       "freq": 0.9942,
+       "ev": 24.55
       }
      ],
      "equityVsVillainRange": 0.833
@@ -1061,14 +1061,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.0136,
+       "freq": 0.0024,
        "ev": 16.08
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.9864,
-       "ev": 22.51
+       "freq": 0.9976,
+       "ev": 25.11
       }
      ],
      "equityVsVillainRange": 0.833
@@ -1082,7 +1082,7 @@ export const PRACTICE_BANK = {
       {
        "type": "FOLD",
        "label": "弃牌",
-       "freq": 0.6726,
+       "freq": 0.6727,
        "ev": 0
       },
       {
@@ -1094,8 +1094,8 @@ export const PRACTICE_BANK = {
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.0002,
-       "ev": -12.15
+       "freq": 0.0001,
+       "ev": -13.78
       }
      ],
      "equityVsVillainRange": 0.352
@@ -1109,20 +1109,20 @@ export const PRACTICE_BANK = {
       {
        "type": "FOLD",
        "label": "弃牌",
-       "freq": 0.0002,
+       "freq": 0.0001,
        "ev": 0
       },
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.7017,
+       "freq": 0.4765,
        "ev": 12.52
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.2981,
-       "ev": 11.24
+       "freq": 0.5234,
+       "ev": 12.66
       }
      ],
      "equityVsVillainRange": 0.728
@@ -1136,20 +1136,20 @@ export const PRACTICE_BANK = {
       {
        "type": "FOLD",
        "label": "弃牌",
-       "freq": 0.0002,
+       "freq": 0.0001,
        "ev": 0
       },
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.7472,
+       "freq": 0.5956,
        "ev": 12.63
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.2526,
-       "ev": 11.01
+       "freq": 0.4043,
+       "ev": 12.05
       }
      ],
      "equityVsVillainRange": 0.735
@@ -1169,14 +1169,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.7844,
+       "freq": 0.8758,
        "ev": 12.53
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.2154,
-       "ev": 10.6
+       "freq": 0.124,
+       "ev": 9.6
       }
      ],
      "equityVsVillainRange": 0.738
@@ -1196,14 +1196,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.796,
+       "freq": 0.8661,
        "ev": 12.42
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.2038,
-       "ev": 10.38
+       "freq": 0.1337,
+       "ev": 9.62
       }
      ],
      "equityVsVillainRange": 0.726
@@ -1230,7 +1230,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
        "freq": 0,
-       "ev": -14.98
+       "ev": -16.15
       }
      ],
      "equityVsVillainRange": 0.232
@@ -1257,7 +1257,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
        "freq": 0,
-       "ev": -14.98
+       "ev": -15.71
       }
      ],
      "equityVsVillainRange": 0.446
@@ -1284,7 +1284,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
        "freq": 0,
-       "ev": -18.75
+       "ev": -19.57
       }
      ],
      "equityVsVillainRange": 0.17
@@ -1298,7 +1298,7 @@ export const PRACTICE_BANK = {
       {
        "type": "FOLD",
        "label": "弃牌",
-       "freq": 0.8141,
+       "freq": 0.8142,
        "ev": 0
       },
       {
@@ -1310,8 +1310,8 @@ export const PRACTICE_BANK = {
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.0001,
-       "ev": -13.49
+       "freq": 0,
+       "ev": -16.02
       }
      ],
      "equityVsVillainRange": 0.246
@@ -1338,20 +1338,22 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
        "freq": 0,
-       "ev": -14.66
+       "ev": -15.02
       }
      ],
      "equityVsVillainRange": 0.224
     }
    },
-   "raiseSplit": [],
+   "raiseSplit": [
+    1
+   ],
    "meta": {
     "source": "本仓库 solveCore 近似均衡求解（V1.41 模型 · 翻前范围图谱驱动 · 逐手牌条件策略）",
-    "iterations": 80000,
-    "exploitabilityMbb": 6.5,
+    "iterations": 600000,
+    "exploitabilityMbb": 1,
     "stopReason": "iterations",
     "converged": false,
-    "durationMs": 251,
+    "durationMs": 437,
     "rangeNote": "对手 3bet（对 BTN 2.50x 开池） · 范围收窄至全范围 8.7%（GTO 图谱基准 8.7%，其中等效平跟 —% · 结构修正 0.92 × 风格 ×1.00） · 实际 116 组合 / 1326 · 对手在 FLOP 开火（累计 1 枪：FLOP）→ 范围按该街牌力收窄至 116 组合",
     "actions": [
      {
@@ -1365,15 +1367,15 @@ export const PRACTICE_BANK = {
       "type": "CALL",
       "sizeBB": 6.5,
       "label": "跟注 6.5 BB",
-      "freq": 0.6305,
+      "freq": 0.6298,
       "ev": 9.06
      },
      {
       "type": "RAISE",
       "sizeBB": 22,
       "label": "加注至 22.0 BB",
-      "freq": 0.3695,
-      "ev": 9.03
+      "freq": 0.3702,
+      "ev": 9
      }
     ]
    }
@@ -1439,7 +1441,7 @@ export const PRACTICE_BANK = {
      "type": "CALL"
     },
     {
-     "key": "RAISE",
+     "key": "raise",
      "label": "加注至 23.0 BB",
      "freqKey": "raise",
      "type": "RAISE"
@@ -1465,8 +1467,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.025,
-      "raise": 0.975,
+      "call": 0.003,
+      "raise": 0.997,
       "main": "raise",
       "mix": false,
       "n": 6,
@@ -1534,8 +1536,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.02,
-      "raise": 0.98,
+      "call": 0.003,
+      "raise": 0.997,
       "main": "raise",
       "mix": false,
       "n": 6,
@@ -1615,8 +1617,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.005,
-      "raise": 0.995,
+      "call": 0.001,
+      "raise": 0.999,
       "main": "raise",
       "mix": false,
       "n": 6,
@@ -1643,8 +1645,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.015,
-      "raise": 0.985,
+      "call": 0.002,
+      "raise": 0.998,
       "main": "raise",
       "mix": false,
       "n": 4,
@@ -1657,8 +1659,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.01,
-      "raise": 0.99,
+      "call": 0.001,
+      "raise": 0.999,
       "main": "raise",
       "mix": false,
       "n": 6,
@@ -1724,8 +1726,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.515,
-      "raise": 0.485,
+      "call": 0.502,
+      "raise": 0.498,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -1791,8 +1793,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.964,
-      "raise": 0.036,
+      "call": 0.973,
+      "raise": 0.027,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -1820,8 +1822,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.973,
-      "raise": 0.027,
+      "call": 0.982,
+      "raise": 0.018,
       "main": "call",
       "mix": false,
       "n": 12,
@@ -1834,8 +1836,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.987,
-      "raise": 0.013,
+      "call": 0.991,
+      "raise": 0.009,
       "main": "call",
       "mix": false,
       "n": 12,
@@ -1870,8 +1872,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.933,
-      "raise": 0.067,
+      "call": 0.947,
+      "raise": 0.053,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -1884,8 +1886,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.933,
-      "raise": 0.067,
+      "call": 0.947,
+      "raise": 0.053,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -1912,8 +1914,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.973,
-      "raise": 0.027,
+      "call": 0.982,
+      "raise": 0.018,
       "main": "call",
       "mix": false,
       "n": 12,
@@ -1926,8 +1928,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.827,
-      "raise": 0.173,
+      "call": 0.825,
+      "raise": 0.175,
       "main": "call",
       "mix": true,
       "n": 12,
@@ -1987,10 +1989,10 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.9,
-      "raise": 0.1,
+      "call": 0.92,
+      "raise": 0.08,
       "main": "call",
-      "mix": true,
+      "mix": false,
       "n": 4,
       "cards": [
        "KcTc",
@@ -2001,8 +2003,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.933,
-      "raise": 0.067,
+      "call": 0.947,
+      "raise": 0.053,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -2015,8 +2017,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.964,
-      "raise": 0.036,
+      "call": 0.973,
+      "raise": 0.027,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -2033,8 +2035,8 @@ export const PRACTICE_BANK = {
     [
      {
       "fold": 0,
-      "call": 0.998,
-      "raise": 0.002,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -2047,8 +2049,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.998,
-      "raise": 0.002,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -2115,8 +2117,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.933,
-      "raise": 0.067,
+      "call": 0.947,
+      "raise": 0.053,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -2142,8 +2144,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.933,
-      "raise": 0.067,
+      "call": 0.947,
+      "raise": 0.053,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -2156,8 +2158,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.998,
-      "raise": 0.002,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -2170,8 +2172,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.272,
-      "raise": 0.728,
+      "call": 0.253,
+      "raise": 0.747,
       "main": "raise",
       "mix": true,
       "n": 4,
@@ -2215,14 +2217,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 7.0 BB",
-       "freq": 0.0001,
+       "freq": 0,
        "ev": 18.92
       },
       {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
-       "freq": 0.9999,
-       "ev": 32.98
+       "freq": 1,
+       "ev": 34.62
       }
      ],
      "equityVsVillainRange": 0.914
@@ -2242,14 +2244,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 7.0 BB",
-       "freq": 0.0001,
+       "freq": 0,
        "ev": 19.41
       },
       {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
-       "freq": 0.9999,
-       "ev": 33.82
+       "freq": 1,
+       "ev": 35.44
       }
      ],
      "equityVsVillainRange": 0.917
@@ -2276,7 +2278,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
        "freq": 1,
-       "ev": 40.4
+       "ev": 43.29
       }
      ],
      "equityVsVillainRange": 0.945
@@ -2296,14 +2298,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 7.0 BB",
-       "freq": 0.0002,
+       "freq": 0,
        "ev": 18.27
       },
       {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
-       "freq": 0.9998,
-       "ev": 31.31
+       "freq": 1,
+       "ev": 34.51
       }
      ],
      "equityVsVillainRange": 0.859
@@ -2323,14 +2325,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 7.0 BB",
-       "freq": 0.0367,
+       "freq": 0.0205,
        "ev": 12.67
       },
       {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
-       "freq": 0.9633,
-       "ev": 17.57
+       "freq": 0.9795,
+       "ev": 18.47
       }
      ],
      "equityVsVillainRange": 0.755
@@ -2344,20 +2346,20 @@ export const PRACTICE_BANK = {
       {
        "type": "FOLD",
        "label": "弃牌",
-       "freq": 0.0074,
+       "freq": 0.0071,
        "ev": 0
       },
       {
        "type": "CALL",
        "label": "跟注 7.0 BB",
-       "freq": 0.9361,
+       "freq": 0.901,
        "ev": 7.27
       },
       {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
-       "freq": 0.0565,
-       "ev": 3.05
+       "freq": 0.0919,
+       "ev": 3.84
       }
      ],
      "equityVsVillainRange": 0.653
@@ -2371,20 +2373,20 @@ export const PRACTICE_BANK = {
       {
        "type": "FOLD",
        "label": "弃牌",
-       "freq": 0.1795,
+       "freq": 0.1801,
        "ev": 0
       },
       {
        "type": "CALL",
        "label": "跟注 7.0 BB",
-       "freq": 0.8172,
+       "freq": 0.8198,
        "ev": 2.27
       },
       {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
-       "freq": 0.0033,
-       "ev": -5.98
+       "freq": 0.0001,
+       "ev": -12.14
       }
      ],
      "equityVsVillainRange": 0.579
@@ -2411,7 +2413,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
        "freq": 0,
-       "ev": -16.3
+       "ev": -16.71
       }
      ],
      "equityVsVillainRange": 0.523
@@ -2438,7 +2440,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
        "freq": 0,
-       "ev": -15.26
+       "ev": -18.5
       }
      ],
      "equityVsVillainRange": 0.463
@@ -2458,14 +2460,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 7.0 BB",
-       "freq": 0.4843,
+       "freq": 0.4844,
        "ev": -0.09
       },
       {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
-       "freq": 0.0001,
-       "ev": -13.13
+       "freq": 0,
+       "ev": -17.85
       }
      ],
      "equityVsVillainRange": 0.338
@@ -2492,7 +2494,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
        "freq": 0,
-       "ev": -16.49
+       "ev": -18.51
       }
      ],
      "equityVsVillainRange": 0.256
@@ -2519,7 +2521,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
        "freq": 0,
-       "ev": -14.91
+       "ev": -16.72
       }
      ],
      "equityVsVillainRange": 0.542
@@ -2533,20 +2535,20 @@ export const PRACTICE_BANK = {
       {
        "type": "FOLD",
        "label": "弃牌",
-       "freq": 0.0513,
+       "freq": 0.0516,
        "ev": 0
       },
       {
        "type": "CALL",
        "label": "跟注 7.0 BB",
-       "freq": 0.9382,
+       "freq": 0.9431,
        "ev": 4.36
       },
       {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
-       "freq": 0.0105,
-       "ev": -2.38
+       "freq": 0.0053,
+       "ev": -3.42
       }
      ],
      "equityVsVillainRange": 0.43
@@ -2573,7 +2575,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
        "freq": 0,
-       "ev": -15.35
+       "ev": -18.39
       }
      ],
      "equityVsVillainRange": 0.332
@@ -2587,7 +2589,7 @@ export const PRACTICE_BANK = {
       {
        "type": "FOLD",
        "label": "弃牌",
-       "freq": 0.749,
+       "freq": 0.7491,
        "ev": 0
       },
       {
@@ -2599,8 +2601,8 @@ export const PRACTICE_BANK = {
       {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
-       "freq": 0.0001,
-       "ev": -14.17
+       "freq": 0,
+       "ev": -15.72
       }
      ],
      "equityVsVillainRange": 0.218
@@ -2620,27 +2622,29 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 7.0 BB",
-       "freq": 0.615,
+       "freq": 0.6151,
        "ev": 0.7
       },
       {
        "type": "RAISE",
        "label": "加注至 23.0 BB",
-       "freq": 0.0001,
-       "ev": -13.35
+       "freq": 0,
+       "ev": -17.83
       }
      ],
      "equityVsVillainRange": 0.598
     }
    },
-   "raiseSplit": [],
+   "raiseSplit": [
+    1
+   ],
    "meta": {
     "source": "本仓库 solveCore 近似均衡求解（V1.41 模型 · 翻前范围图谱驱动 · 逐手牌条件策略）",
-    "iterations": 80000,
-    "exploitabilityMbb": 3.6,
+    "iterations": 600000,
+    "exploitabilityMbb": 1.2,
     "stopReason": "iterations",
     "converged": false,
-    "durationMs": 227,
+    "durationMs": 368,
     "rangeNote": "对手 3bet（对 BTN 2.50x 开池） · 范围收窄至全范围 8.7%（GTO 图谱基准 8.7%，其中等效平跟 —% · 结构修正 0.92 × 风格 ×1.00） · 实际 116 组合 / 1326 · 对手在 FLOP 开火（累计 1 枪：FLOP）→ 范围按该街牌力收窄至 116 组合",
     "actions": [
      {
@@ -2654,14 +2658,14 @@ export const PRACTICE_BANK = {
       "type": "CALL",
       "sizeBB": 7,
       "label": "跟注 7.0 BB",
-      "freq": 0.4911,
+      "freq": 0.4919,
       "ev": 7.92
      },
      {
       "type": "RAISE",
       "sizeBB": 23,
       "label": "加注至 23.0 BB",
-      "freq": 0.5089,
+      "freq": 0.5081,
       "ev": 9.11
      }
     ]
@@ -2728,7 +2732,7 @@ export const PRACTICE_BANK = {
      "type": "CALL"
     },
     {
-     "key": "RAISE",
+     "key": "raise",
      "label": "加注至 22.0 BB",
      "freqKey": "raise",
      "type": "RAISE"
@@ -2754,8 +2758,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.738,
-      "raise": 0.262,
+      "call": 0.678,
+      "raise": 0.322,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -2783,8 +2787,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.721,
-      "raise": 0.279,
+      "call": 0.672,
+      "raise": 0.328,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -2811,8 +2815,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.671,
-      "raise": 0.329,
+      "call": 0.657,
+      "raise": 0.343,
       "main": "call",
       "mix": true,
       "n": 3,
@@ -2851,8 +2855,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.738,
-      "raise": 0.262,
+      "call": 0.678,
+      "raise": 0.322,
       "main": "call",
       "mix": true,
       "n": 3,
@@ -2864,8 +2868,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.962,
-      "raise": 0.038,
+      "call": 0.948,
+      "raise": 0.052,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -2892,8 +2896,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.776,
-      "raise": 0.224,
+      "call": 0.832,
+      "raise": 0.168,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -2934,8 +2938,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.776,
-      "raise": 0.224,
+      "call": 0.832,
+      "raise": 0.168,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -2976,8 +2980,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.776,
-      "raise": 0.224,
+      "call": 0.832,
+      "raise": 0.168,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -2990,10 +2994,10 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.924,
-      "raise": 0.076,
+      "call": 0.896,
+      "raise": 0.104,
       "main": "call",
-      "mix": false,
+      "mix": true,
       "n": 6,
       "cards": [
        "9c9d",
@@ -3017,8 +3021,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.851,
-      "raise": 0.149,
+      "call": 0.888,
+      "raise": 0.112,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -3031,8 +3035,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.851,
-      "raise": 0.149,
+      "call": 0.888,
+      "raise": 0.112,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -3045,8 +3049,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.688,
-      "raise": 0.312,
+      "call": 0.662,
+      "raise": 0.338,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -3072,8 +3076,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.776,
-      "raise": 0.224,
+      "call": 0.832,
+      "raise": 0.168,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -3086,8 +3090,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.925,
-      "raise": 0.075,
+      "call": 0.944,
+      "raise": 0.056,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -3100,8 +3104,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.671,
-      "raise": 0.329,
+      "call": 0.657,
+      "raise": 0.343,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -3152,8 +3156,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.925,
-      "raise": 0.075,
+      "call": 0.944,
+      "raise": 0.056,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -3180,8 +3184,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.925,
-      "raise": 0.075,
+      "call": 0.944,
+      "raise": 0.056,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -3194,8 +3198,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.112,
-      "raise": 0.888,
+      "call": 0.11,
+      "raise": 0.89,
       "main": "raise",
       "mix": true,
       "n": 6,
@@ -3208,8 +3212,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.962,
-      "raise": 0.038,
+      "call": 0.948,
+      "raise": 0.052,
       "main": "call",
       "mix": false,
       "n": 12,
@@ -3257,8 +3261,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.925,
-      "raise": 0.075,
+      "call": 0.944,
+      "raise": 0.056,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -3285,8 +3289,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.943,
-      "raise": 0.057,
+      "call": 0.922,
+      "raise": 0.078,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -3299,8 +3303,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.943,
-      "raise": 0.057,
+      "call": 0.922,
+      "raise": 0.078,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -3313,8 +3317,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.754,
-      "raise": 0.246,
+      "call": 0.71,
+      "raise": 0.29,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -3509,7 +3513,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
        "freq": 1,
-       "ev": 40.51
+       "ev": 42.22
       }
      ],
      "equityVsVillainRange": 0.972
@@ -3529,14 +3533,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.0013,
+       "freq": 0.0009,
        "ev": 18.6
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.9987,
-       "ev": 28.53
+       "freq": 0.9991,
+       "ev": 29.04
       }
      ],
      "equityVsVillainRange": 0.81
@@ -3556,14 +3560,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.0006,
+       "freq": 0.0005,
        "ev": 18.01
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.9994,
-       "ev": 29.05
+       "freq": 0.9995,
+       "ev": 29.36
       }
      ],
      "equityVsVillainRange": 0.802
@@ -3583,14 +3587,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.0905,
+       "freq": 0.0643,
        "ev": 14.99
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.9095,
-       "ev": 18.45
+       "freq": 0.9357,
+       "ev": 19
       }
      ],
      "equityVsVillainRange": 0.714
@@ -3610,14 +3614,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.7808,
+       "freq": 0.7118,
        "ev": 13.09
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.2191,
-       "ev": 11.19
+       "freq": 0.2881,
+       "ev": 11.74
       }
      ],
      "equityVsVillainRange": 0.651
@@ -3637,14 +3641,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.6093,
+       "freq": 0.549,
        "ev": 11.26
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.3904,
-       "ev": 10.6
+       "freq": 0.4507,
+       "ev": 10.97
       }
      ],
      "equityVsVillainRange": 0.632
@@ -3664,14 +3668,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.0002,
+       "freq": 0.0001,
        "ev": 20.24
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.9998,
-       "ev": 33.22
+       "freq": 0.9999,
+       "ev": 33.5
       }
      ],
      "equityVsVillainRange": 0.853
@@ -3691,14 +3695,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.0006,
+       "freq": 0.0005,
        "ev": 17.96
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.9994,
-       "ev": 29.02
+       "freq": 0.9995,
+       "ev": 29.33
       }
      ],
      "equityVsVillainRange": 0.805
@@ -3739,20 +3743,20 @@ export const PRACTICE_BANK = {
       {
        "type": "FOLD",
        "label": "弃牌",
-       "freq": 0.0192,
+       "freq": 0.0191,
        "ev": 0
       },
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.9704,
+       "freq": 0.9644,
        "ev": 5.88
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.0104,
-       "ev": -0.91
+       "freq": 0.0165,
+       "ev": -0.22
       }
      ],
      "equityVsVillainRange": 0.452
@@ -3766,20 +3770,20 @@ export const PRACTICE_BANK = {
       {
        "type": "FOLD",
        "label": "弃牌",
-       "freq": 0.1669,
+       "freq": 0.1668,
        "ev": 0
       },
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.8313,
+       "freq": 0.8308,
        "ev": 2.41
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.0018,
-       "ev": -6.77
+       "freq": 0.0024,
+       "ev": -6.36
       }
      ],
      "equityVsVillainRange": 0.356
@@ -3793,7 +3797,7 @@ export const PRACTICE_BANK = {
       {
        "type": "FOLD",
        "label": "弃牌",
-       "freq": 0.6267,
+       "freq": 0.6268,
        "ev": 0
       },
       {
@@ -3805,8 +3809,8 @@ export const PRACTICE_BANK = {
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.0002,
-       "ev": -12.42
+       "freq": 0.0001,
+       "ev": -12.7
       }
      ],
      "equityVsVillainRange": 0.277
@@ -3833,7 +3837,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
        "freq": 0.0001,
-       "ev": -14.1
+       "ev": -13.91
       }
      ],
      "equityVsVillainRange": 0.19
@@ -3860,7 +3864,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
        "freq": 0,
-       "ev": -15.75
+       "ev": -16.8
       }
      ],
      "equityVsVillainRange": 0.166
@@ -3887,7 +3891,7 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
        "freq": 0,
-       "ev": -18.9
+       "ev": -19.5
       }
      ],
      "equityVsVillainRange": 0.079
@@ -3907,27 +3911,29 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 6.5 BB",
-       "freq": 0.9215,
+       "freq": 0.9211,
        "ev": 3.72
       },
       {
        "type": "RAISE",
        "label": "加注至 22.0 BB",
-       "freq": 0.0016,
-       "ev": -5.82
+       "freq": 0.002,
+       "ev": -5.47
       }
      ],
      "equityVsVillainRange": 0.341
     }
    },
-   "raiseSplit": [],
+   "raiseSplit": [
+    1
+   ],
    "meta": {
     "source": "本仓库 solveCore 近似均衡求解（V1.41 模型 · 翻前范围图谱驱动 · 逐手牌条件策略）",
-    "iterations": 80000,
-    "exploitabilityMbb": 5.2,
+    "iterations": 600000,
+    "exploitabilityMbb": 2.7,
     "stopReason": "iterations",
     "converged": false,
-    "durationMs": 185,
+    "durationMs": 377,
     "rangeNote": "对手 3bet（对 BTN 2.50x 开池） · 范围收窄至全范围 8.7%（GTO 图谱基准 8.7%，其中等效平跟 —% · 结构修正 0.92 × 风格 ×1.00） · 实际 116 组合 / 1326 · 对手在 FLOP 开火（累计 1 枪：FLOP）→ 范围按该街牌力收窄至 116 组合",
     "actions": [
      {
@@ -3941,15 +3947,15 @@ export const PRACTICE_BANK = {
       "type": "CALL",
       "sizeBB": 6.5,
       "label": "跟注 6.5 BB",
-      "freq": 0.617,
+      "freq": 0.615,
       "ev": 7.17
      },
      {
       "type": "RAISE",
       "sizeBB": 22,
       "label": "加注至 22.0 BB",
-      "freq": 0.383,
-      "ev": 7.33
+      "freq": 0.385,
+      "ev": 7.43
      }
     ]
    }
@@ -4033,7 +4039,7 @@ export const PRACTICE_BANK = {
      "type": "CALL"
     },
     {
-     "key": "RAISE",
+     "key": "raise",
      "label": "加注至 47.5 BB",
      "freqKey": "raise",
      "type": "RAISE"
@@ -4065,8 +4071,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -4094,8 +4100,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.835,
-      "raise": 0.165,
+      "call": 0.833,
+      "raise": 0.167,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -4122,8 +4128,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.964,
-      "raise": 0.036,
+      "call": 0.96,
+      "raise": 0.04,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -4136,8 +4142,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.671,
-      "raise": 0.329,
+      "call": 0.667,
+      "raise": 0.333,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -4164,8 +4170,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.964,
-      "raise": 0.036,
+      "call": 0.96,
+      "raise": 0.04,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -4178,8 +4184,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.835,
-      "raise": 0.165,
+      "call": 0.833,
+      "raise": 0.167,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -4206,8 +4212,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.998,
-      "raise": 0.002,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -4246,8 +4252,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -4259,8 +4265,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -4287,8 +4293,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.693,
-      "raise": 0.307,
+      "call": 0.67,
+      "raise": 0.33,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -4301,8 +4307,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -4328,8 +4334,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.996,
-      "raise": 0.004,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -4341,8 +4347,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.664,
-      "raise": 0.336,
+      "call": 0.667,
+      "raise": 0.333,
       "main": "call",
       "mix": true,
       "n": 3,
@@ -4380,8 +4386,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.477,
-      "raise": 0.523,
+      "call": 0.46,
+      "raise": 0.54,
       "main": "raise",
       "mix": true,
       "n": 4,
@@ -4394,8 +4400,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.332,
-      "raise": 0.668,
+      "call": 0.333,
+      "raise": 0.667,
       "main": "raise",
       "mix": true,
       "n": 3,
@@ -4407,8 +4413,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.83,
-      "raise": 0.17,
+      "call": 0.833,
+      "raise": 0.167,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -4436,8 +4442,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.591,
-      "raise": 0.409,
+      "call": 0.56,
+      "raise": 0.44,
       "main": "call",
       "mix": true,
       "n": 12,
@@ -4459,8 +4465,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.692,
-      "raise": 0.308,
+      "call": 0.67,
+      "raise": 0.33,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -4473,8 +4479,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.664,
-      "raise": 0.336,
+      "call": 0.667,
+      "raise": 0.333,
       "main": "call",
       "mix": true,
       "n": 3,
@@ -4486,8 +4492,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.261,
-      "raise": 0.739,
+      "call": 0.25,
+      "raise": 0.75,
       "main": "raise",
       "mix": true,
       "n": 4,
@@ -4500,8 +4506,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.166,
-      "raise": 0.834,
+      "call": 0.167,
+      "raise": 0.833,
       "main": "raise",
       "mix": true,
       "n": 6,
@@ -4528,8 +4534,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 12,
@@ -4630,8 +4636,8 @@ export const PRACTICE_BANK = {
     [
      {
       "fold": 0,
-      "call": 0.666,
-      "raise": 0.334,
+      "call": 0.667,
+      "raise": 0.333,
       "main": "call",
       "mix": true,
       "n": 3,
@@ -4643,8 +4649,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.994,
-      "raise": 0.006,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -4657,8 +4663,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.748,
-      "raise": 0.252,
+      "call": 0.75,
+      "raise": 0.25,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -4671,8 +4677,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.748,
-      "raise": 0.252,
+      "call": 0.75,
+      "raise": 0.25,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -4685,8 +4691,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.966,
-      "raise": 0.034,
+      "call": 0.96,
+      "raise": 0.04,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -4699,8 +4705,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.998,
-      "raise": 0.002,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -4712,8 +4718,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.692,
-      "raise": 0.308,
+      "call": 0.67,
+      "raise": 0.33,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -4726,8 +4732,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.966,
-      "raise": 0.034,
+      "call": 0.96,
+      "raise": 0.04,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -4740,8 +4746,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.332,
-      "raise": 0.668,
+      "call": 0.333,
+      "raise": 0.667,
       "main": "raise",
       "mix": true,
       "n": 3,
@@ -4753,8 +4759,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.723,
-      "raise": 0.277,
+      "call": 0.71,
+      "raise": 0.29,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -4767,8 +4773,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.752,
-      "raise": 0.248,
+      "call": 0.75,
+      "raise": 0.25,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -4818,14 +4824,14 @@ export const PRACTICE_BANK = {
       {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
-       "freq": 0.5433,
-       "ev": 55.34
+       "freq": 0.8503,
+       "ev": 56.61
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
-       "freq": 0.4567,
-       "ev": 55.08
+       "freq": 0.1497,
+       "ev": 54.01
       }
      ],
      "equityVsVillainRange": 0.871
@@ -4851,14 +4857,14 @@ export const PRACTICE_BANK = {
       {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
-       "freq": 0.5237,
-       "ev": 54.81
+       "freq": 0.0834,
+       "ev": 56.46
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
-       "freq": 0.4763,
-       "ev": 54.67
+       "freq": 0.9166,
+       "ev": 60.05
       }
      ],
      "equityVsVillainRange": 0.865
@@ -4878,20 +4884,20 @@ export const PRACTICE_BANK = {
       {
        "type": "CALL",
        "label": "跟注 16.0 BB",
-       "freq": 0.0536,
+       "freq": 0.3153,
        "ev": 15.82
       },
       {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
-       "freq": 0.939,
-       "ev": 20.12
+       "freq": 0.5838,
+       "ev": 16.75
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
-       "freq": 0.0074,
-       "ev": 12.84
+       "freq": 0.1009,
+       "ev": 14.11
       }
      ],
      "equityVsVillainRange": 0.81
@@ -4917,14 +4923,14 @@ export const PRACTICE_BANK = {
       {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
-       "freq": 0.0033,
-       "ev": 87.61
+       "freq": 0.0119,
+       "ev": 92.78
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
-       "freq": 0.9967,
-       "ev": 96.17
+       "freq": 0.9881,
+       "ev": 99.41
       }
      ],
      "equityVsVillainRange": 0.949
@@ -4951,13 +4957,13 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
        "freq": 0,
-       "ev": -31.66
+       "ev": -31.51
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
        "freq": 0,
-       "ev": -56.58
+       "ev": -57.67
       }
      ],
      "equityVsVillainRange": 0.541
@@ -4984,13 +4990,13 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
        "freq": 0,
-       "ev": -31.02
+       "ev": -31.83
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
        "freq": 0,
-       "ev": -55.78
+       "ev": -57.03
       }
      ],
      "equityVsVillainRange": 0.487
@@ -5017,13 +5023,13 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
        "freq": 0,
-       "ev": -17.22
+       "ev": -18.5
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
        "freq": 0,
-       "ev": -24.64
+       "ev": -25.78
       }
      ],
      "equityVsVillainRange": 0.765
@@ -5050,13 +5056,13 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
        "freq": 0,
-       "ev": -27.61
+       "ev": -20.55
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
        "freq": 0,
-       "ev": -25.89
+       "ev": -26.28
       }
      ],
      "equityVsVillainRange": 0.772
@@ -5083,13 +5089,13 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
        "freq": 0,
-       "ev": -26.17
+       "ev": -34.09
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
        "freq": 0,
-       "ev": -49.46
+       "ev": -48.65
       }
      ],
      "equityVsVillainRange": 0.661
@@ -5116,13 +5122,13 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
        "freq": 0,
-       "ev": -26.85
+       "ev": -34.06
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
        "freq": 0,
-       "ev": -48.24
+       "ev": -48.2
       }
      ],
      "equityVsVillainRange": 0.676
@@ -5148,14 +5154,14 @@ export const PRACTICE_BANK = {
       {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
-       "freq": 0.8831,
-       "ev": 61.76
+       "freq": 0.9119,
+       "ev": 61.97
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
-       "freq": 0.1169,
-       "ev": 58.73
+       "freq": 0.0881,
+       "ev": 58.46
       }
      ],
      "equityVsVillainRange": 0.886
@@ -5188,7 +5194,7 @@ export const PRACTICE_BANK = {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
        "freq": 0,
-       "ev": -48.77
+       "ev": -49.63
       }
      ],
      "equityVsVillainRange": 0.647
@@ -5215,13 +5221,13 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
        "freq": 0,
-       "ev": -44.96
+       "ev": -44.91
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
        "freq": 0,
-       "ev": -65.09
+       "ev": -74.07
       }
      ],
      "equityVsVillainRange": 0.134
@@ -5247,14 +5253,14 @@ export const PRACTICE_BANK = {
       {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
-       "freq": 0.7066,
-       "ev": 71.97
+       "freq": 0.0299,
+       "ev": 73.59
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
-       "freq": 0.2934,
-       "ev": 70.65
+       "freq": 0.9701,
+       "ev": 78.81
       }
      ],
      "equityVsVillainRange": 0.902
@@ -5281,13 +5287,13 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
        "freq": 0,
-       "ev": -39.03
+       "ev": -40.11
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
        "freq": 0,
-       "ev": -35.47
+       "ev": -42.55
       }
      ],
      "equityVsVillainRange": 0.255
@@ -5314,28 +5320,29 @@ export const PRACTICE_BANK = {
        "type": "RAISE",
        "label": "加注至 47.5 BB",
        "freq": 0,
-       "ev": -40.3
+       "ev": -41.25
       },
       {
        "type": "ALLIN",
        "label": "全下 84.5 BB",
        "freq": 0,
-       "ev": -50.76
+       "ev": -56.52
       }
      ],
      "equityVsVillainRange": 0.242
     }
    },
    "raiseSplit": [
-    1
+    0.6142267540665209,
+    0.385773245933479
    ],
    "meta": {
     "source": "本仓库 solveCore 近似均衡求解（V1.41 模型 · 翻前范围图谱驱动 · 逐手牌条件策略）",
-    "iterations": 80000,
-    "exploitabilityMbb": 44.1,
+    "iterations": 2000000,
+    "exploitabilityMbb": 4.2,
     "stopReason": "iterations",
     "converged": false,
-    "durationMs": 214,
+    "durationMs": 1430,
     "rangeNote": "对手 3bet（对 BTN 2.50x 开池） · 范围收窄至全范围 8.7%（GTO 图谱基准 8.7%，其中等效平跟 —% · 结构修正 0.92 × 风格 ×1.00） · 实际 116 组合 / 1326 · 对手在 TURN 开火（累计 1 枪：TURN）→ 范围按该街牌力收窄至 116 组合",
     "actions": [
      {
@@ -5349,22 +5356,22 @@ export const PRACTICE_BANK = {
       "type": "CALL",
       "sizeBB": 16,
       "label": "跟注 16.0 BB",
-      "freq": 0.5921,
+      "freq": 0.5881,
       "ev": 15.79
      },
      {
       "type": "RAISE",
       "sizeBB": 47.5,
       "label": "加注至 47.5 BB",
-      "freq": 0.2512,
-      "ev": 15.01
+      "freq": 0.253,
+      "ev": 15.07
      },
      {
       "type": "ALLIN",
       "sizeBB": 84.5,
       "label": "全下 84.5 BB",
-      "freq": 0.1567,
-      "ev": 11.89
+      "freq": 0.1589,
+      "ev": 12.83
      }
     ]
    }
@@ -5513,8 +5520,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -5540,9 +5547,9 @@ export const PRACTICE_BANK = {
      null,
      null,
      {
-      "fold": 0.746,
+      "fold": 0.694,
       "call": 0,
-      "raise": 0.254,
+      "raise": 0.306,
       "main": "fold",
       "mix": true,
       "n": 4,
@@ -5555,8 +5562,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -5582,9 +5589,9 @@ export const PRACTICE_BANK = {
      null,
      null,
      {
-      "fold": 0.746,
+      "fold": 0.694,
       "call": 0,
-      "raise": 0.254,
+      "raise": 0.306,
       "main": "fold",
       "mix": true,
       "n": 4,
@@ -5597,8 +5604,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.999,
-      "raise": 0.001,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -5625,8 +5632,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.998,
-      "raise": 0.002,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -5665,8 +5672,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.998,
-      "raise": 0.002,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -5678,8 +5685,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.998,
-      "raise": 0.002,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -5705,9 +5712,9 @@ export const PRACTICE_BANK = {
      null,
      null,
      {
-      "fold": 0.746,
+      "fold": 0.694,
       "call": 0,
-      "raise": 0.254,
+      "raise": 0.306,
       "main": "fold",
       "mix": true,
       "n": 4,
@@ -5720,8 +5727,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.998,
-      "raise": 0.002,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -5747,8 +5754,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.997,
-      "raise": 0.003,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -5760,8 +5767,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.997,
-      "raise": 0.003,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -5798,9 +5805,9 @@ export const PRACTICE_BANK = {
      null,
      null,
      {
-      "fold": 0.746,
+      "fold": 0.694,
       "call": 0,
-      "raise": 0.254,
+      "raise": 0.306,
       "main": "fold",
       "mix": true,
       "n": 4,
@@ -5813,8 +5820,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.997,
-      "raise": 0.003,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -5826,8 +5833,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.994,
-      "raise": 0.006,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -5841,8 +5848,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.978,
-      "raise": 0.022,
+      "call": 0.995,
+      "raise": 0.005,
       "main": "call",
       "mix": false,
       "n": 9,
@@ -5854,9 +5861,9 @@ export const PRACTICE_BANK = {
       ]
      },
      {
-      "fold": 0.95,
-      "call": 0.001,
-      "raise": 0.049,
+      "fold": 0.994,
+      "call": 0,
+      "raise": 0.006,
       "main": "fold",
       "mix": false,
       "n": 12,
@@ -5877,9 +5884,9 @@ export const PRACTICE_BANK = {
      null,
      null,
      {
-      "fold": 0.746,
+      "fold": 0.694,
       "call": 0,
-      "raise": 0.254,
+      "raise": 0.306,
       "main": "fold",
       "mix": true,
       "n": 4,
@@ -5892,8 +5899,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.997,
-      "raise": 0.003,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -5904,9 +5911,9 @@ export const PRACTICE_BANK = {
       ]
      },
      {
-      "fold": 0.963,
+      "fold": 0.961,
       "call": 0,
-      "raise": 0.037,
+      "raise": 0.039,
       "main": "fold",
       "mix": false,
       "n": 4,
@@ -5919,8 +5926,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.99,
-      "raise": 0.009,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 6,
@@ -5933,8 +5940,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.99,
-      "raise": 0.009,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 9,
@@ -5946,9 +5953,9 @@ export const PRACTICE_BANK = {
       ]
      },
      {
-      "fold": 0.009,
-      "call": 0.984,
-      "raise": 0.007,
+      "fold": 0,
+      "call": 0.998,
+      "raise": 0.002,
       "main": "call",
       "mix": false,
       "n": 12,
@@ -5967,8 +5974,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.652,
-      "raise": 0.348,
+      "call": 0.663,
+      "raise": 0.337,
       "main": "call",
       "mix": true,
       "n": 3,
@@ -5981,8 +5988,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.652,
-      "raise": 0.348,
+      "call": 0.663,
+      "raise": 0.337,
       "main": "call",
       "mix": true,
       "n": 3,
@@ -5994,8 +6001,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.978,
-      "raise": 0.022,
+      "call": 0.995,
+      "raise": 0.005,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -6019,8 +6026,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.978,
-      "raise": 0.022,
+      "call": 0.995,
+      "raise": 0.005,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -6032,8 +6039,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.986,
-      "raise": 0.014,
+      "call": 0.998,
+      "raise": 0.002,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -6048,9 +6055,9 @@ export const PRACTICE_BANK = {
     ],
     [
      {
-      "fold": 0.009,
-      "call": 0.984,
-      "raise": 0.007,
+      "fold": 0,
+      "call": 0.998,
+      "raise": 0.002,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -6061,9 +6068,9 @@ export const PRACTICE_BANK = {
       ]
      },
      {
-      "fold": 0.003,
-      "call": 0.994,
-      "raise": 0.003,
+      "fold": 0,
+      "call": 0.999,
+      "raise": 0.001,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -6074,9 +6081,9 @@ export const PRACTICE_BANK = {
       ]
      },
      {
-      "fold": 0.963,
+      "fold": 0.961,
       "call": 0,
-      "raise": 0.037,
+      "raise": 0.039,
       "main": "fold",
       "mix": false,
       "n": 4,
@@ -6088,9 +6095,9 @@ export const PRACTICE_BANK = {
       ]
      },
      {
-      "fold": 0.963,
+      "fold": 0.961,
       "call": 0,
-      "raise": 0.037,
+      "raise": 0.039,
       "main": "fold",
       "mix": false,
       "n": 4,
@@ -6102,9 +6109,9 @@ export const PRACTICE_BANK = {
       ]
      },
      {
-      "fold": 0.963,
+      "fold": 0.961,
       "call": 0,
-      "raise": 0.037,
+      "raise": 0.039,
       "main": "fold",
       "mix": false,
       "n": 4,
@@ -6117,8 +6124,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.998,
-      "raise": 0.002,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -6129,9 +6136,9 @@ export const PRACTICE_BANK = {
       ]
      },
      {
-      "fold": 0.963,
+      "fold": 0.961,
       "call": 0,
-      "raise": 0.037,
+      "raise": 0.039,
       "main": "fold",
       "mix": false,
       "n": 4,
@@ -6143,9 +6150,9 @@ export const PRACTICE_BANK = {
       ]
      },
      {
-      "fold": 0.95,
-      "call": 0.001,
-      "raise": 0.049,
+      "fold": 0.994,
+      "call": 0,
+      "raise": 0.006,
       "main": "fold",
       "mix": false,
       "n": 4,
@@ -6158,8 +6165,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.997,
-      "raise": 0.003,
+      "call": 1,
+      "raise": 0,
       "main": "call",
       "mix": false,
       "n": 3,
@@ -6170,9 +6177,9 @@ export const PRACTICE_BANK = {
       ]
      },
      {
-      "fold": 0.95,
-      "call": 0.001,
-      "raise": 0.049,
+      "fold": 0.994,
+      "call": 0,
+      "raise": 0.006,
       "main": "fold",
       "mix": false,
       "n": 4,
@@ -6184,9 +6191,9 @@ export const PRACTICE_BANK = {
       ]
      },
      {
-      "fold": 0.009,
-      "call": 0.984,
-      "raise": 0.007,
+      "fold": 0,
+      "call": 0.998,
+      "raise": 0.002,
       "main": "call",
       "mix": false,
       "n": 4,
@@ -6653,33 +6660,33 @@ export const PRACTICE_BANK = {
    ],
    "meta": {
     "source": "本仓库 solveCore 近似均衡求解（V1.41 模型 · 翻前范围图谱驱动 · 逐手牌条件策略）",
-    "iterations": 80000,
-    "exploitabilityMbb": 52.6,
+    "iterations": 2000000,
+    "exploitabilityMbb": 5.6,
     "stopReason": "iterations",
     "converged": false,
-    "durationMs": 86,
+    "durationMs": 876,
     "rangeNote": "对手 3bet（对 BTN 2.50x 开池） · 范围收窄至全范围 8.7%（GTO 图谱基准 8.7%，其中等效平跟 —% · 结构修正 0.92 × 风格 ×1.00） · 实际 116 组合 / 1326 · 对手在 RIVER 开火（累计 1 枪：RIVER）→ 范围按该街牌力收窄至 116 组合",
     "actions": [
      {
       "type": "FOLD",
       "sizeBB": null,
       "label": "弃牌",
-      "freq": 0.2694,
+      "freq": 0.2676,
       "ev": 0
      },
      {
       "type": "CALL",
       "sizeBB": 30,
       "label": "跟注 30.0 BB",
-      "freq": 0.5958,
+      "freq": 0.6002,
       "ev": 13.22
      },
      {
       "type": "ALLIN",
       "sizeBB": 84.5,
       "label": "全下 84.5 BB",
-      "freq": 0.1348,
-      "ev": 14.36
+      "freq": 0.1322,
+      "ev": 17.65
      }
     ]
    }
@@ -6790,8 +6797,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.064,
-      "raise": 0.936,
+      "call": 0.046,
+      "raise": 0.954,
       "main": "raise",
       "mix": false,
       "n": 4,
@@ -6819,8 +6826,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.061,
-      "raise": 0.939,
+      "call": 0.045,
+      "raise": 0.955,
       "main": "raise",
       "mix": false,
       "n": 4,
@@ -6848,8 +6855,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.014,
-      "raise": 0.986,
+      "call": 0.002,
+      "raise": 0.998,
       "main": "raise",
       "mix": false,
       "n": 3,
@@ -6876,8 +6883,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.295,
-      "raise": 0.705,
+      "call": 0.287,
+      "raise": 0.713,
       "main": "raise",
       "mix": true,
       "n": 3,
@@ -6904,8 +6911,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.002,
-      "raise": 0.998,
+      "call": 0,
+      "raise": 1,
       "main": "raise",
       "mix": false,
       "n": 4,
@@ -6918,8 +6925,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.143,
-      "raise": 0.857,
+      "call": 0.135,
+      "raise": 0.865,
       "main": "raise",
       "mix": true,
       "n": 6,
@@ -6947,8 +6954,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.8,
-      "raise": 0.2,
+      "call": 0.808,
+      "raise": 0.192,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -6976,8 +6983,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.84,
-      "raise": 0.16,
+      "call": 0.847,
+      "raise": 0.153,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -7005,8 +7012,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.765,
-      "raise": 0.235,
+      "call": 0.759,
+      "raise": 0.241,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -7020,8 +7027,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.001,
-      "raise": 0.999,
+      "call": 0,
+      "raise": 1,
       "main": "raise",
       "mix": false,
       "n": 9,
@@ -7038,8 +7045,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.002,
-      "raise": 0.998,
+      "call": 0,
+      "raise": 1,
       "main": "raise",
       "mix": false,
       "n": 4,
@@ -7052,8 +7059,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.061,
-      "raise": 0.939,
+      "call": 0.045,
+      "raise": 0.955,
       "main": "raise",
       "mix": false,
       "n": 4,
@@ -7073,8 +7080,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.776,
-      "raise": 0.224,
+      "call": 0.773,
+      "raise": 0.227,
       "main": "call",
       "mix": true,
       "n": 6,
@@ -7087,8 +7094,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.002,
-      "raise": 0.998,
+      "call": 0,
+      "raise": 1,
       "main": "raise",
       "mix": false,
       "n": 9,
@@ -7103,8 +7110,8 @@ export const PRACTICE_BANK = {
     [
      {
       "fold": 0,
-      "call": 0.483,
-      "raise": 0.517,
+      "call": 0.473,
+      "raise": 0.527,
       "main": "raise",
       "mix": true,
       "n": 3,
@@ -7116,8 +7123,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.009,
-      "raise": 0.991,
+      "call": 0.001,
+      "raise": 0.999,
       "main": "raise",
       "mix": false,
       "n": 2,
@@ -7128,8 +7135,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.005,
-      "raise": 0.995,
+      "call": 0.001,
+      "raise": 0.999,
       "main": "raise",
       "mix": false,
       "n": 3,
@@ -7141,8 +7148,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.244,
-      "raise": 0.756,
+      "call": 0.237,
+      "raise": 0.763,
       "main": "raise",
       "mix": true,
       "n": 3,
@@ -7159,8 +7166,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.003,
-      "raise": 0.997,
+      "call": 0,
+      "raise": 1,
       "main": "raise",
       "mix": false,
       "n": 3,
@@ -7172,8 +7179,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.002,
-      "raise": 0.998,
+      "call": 0,
+      "raise": 1,
       "main": "raise",
       "mix": false,
       "n": 3,
@@ -7185,8 +7192,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.003,
-      "raise": 0.997,
+      "call": 0,
+      "raise": 1,
       "main": "raise",
       "mix": false,
       "n": 3,
@@ -7198,8 +7205,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.009,
-      "raise": 0.991,
+      "call": 0.001,
+      "raise": 0.999,
       "main": "raise",
       "mix": false,
       "n": 3,
@@ -7221,13 +7228,13 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0002,
-       "ev": 10.96
+       "freq": 0,
+       "ev": 10.95
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9998,
+       "freq": 1,
        "ev": 14.61
       }
      ],
@@ -7242,13 +7249,13 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0002,
-       "ev": 11.07
+       "freq": 0,
+       "ev": 11.15
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9998,
+       "freq": 1,
        "ev": 12.67
       }
      ],
@@ -7263,14 +7270,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0036,
-       "ev": 11.28
+       "freq": 0.0005,
+       "ev": 11.31
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9964,
-       "ev": 12.69
+       "freq": 0.9995,
+       "ev": 12.7
       }
      ],
      "equityVsVillainRange": 0.857
@@ -7284,13 +7291,13 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0001,
-       "ev": 11.32
+       "freq": 0,
+       "ev": 11.25
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9999,
+       "freq": 1,
        "ev": 13.23
       }
      ],
@@ -7305,13 +7312,13 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0007,
-       "ev": 11.75
+       "freq": 0.0001,
+       "ev": 11.82
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9993,
+       "freq": 0.9999,
        "ev": 13.06
       }
      ],
@@ -7326,13 +7333,13 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0018,
-       "ev": 11.37
+       "freq": 0.0002,
+       "ev": 11.34
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9982,
+       "freq": 0.9998,
        "ev": 12.97
       }
      ],
@@ -7347,14 +7354,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.3562,
+       "freq": 0.5745,
        "ev": 11.23
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.6438,
-       "ev": 12.92
+       "freq": 0.4255,
+       "ev": 12.91
       }
      ],
      "equityVsVillainRange": 0.783
@@ -7368,14 +7375,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0002,
-       "ev": 11.53
+       "freq": 0,
+       "ev": 11.58
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9998,
-       "ev": 13.59
+       "freq": 1,
+       "ev": 13.58
       }
      ],
      "equityVsVillainRange": 0.863
@@ -7389,14 +7396,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.8679,
-       "ev": 10.46
+       "freq": 0.8923,
+       "ev": 10.4
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.1321,
-       "ev": 11.17
+       "freq": 0.1077,
+       "ev": 11.18
       }
      ],
      "equityVsVillainRange": 0.641
@@ -7410,13 +7417,13 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.8568,
-       "ev": 10.55
+       "freq": 0.757,
+       "ev": 10.59
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.1432,
+       "freq": 0.243,
        "ev": 11.8
       }
      ],
@@ -7431,14 +7438,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.4764,
-       "ev": 10.44
+       "freq": 0.5527,
+       "ev": 10.4
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.5236,
-       "ev": 11.56
+       "freq": 0.4473,
+       "ev": 11.57
       }
      ],
      "equityVsVillainRange": 0.601
@@ -7452,14 +7459,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.8924,
+       "freq": 0.9856,
        "ev": 11.08
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.1076,
-       "ev": 11.9
+       "freq": 0.0144,
+       "ev": 11.89
       }
      ],
      "equityVsVillainRange": 0.547
@@ -7473,14 +7480,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0021,
-       "ev": 10.35
+       "freq": 0.0003,
+       "ev": 10.48
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9979,
-       "ev": 11.55
+       "freq": 0.9997,
+       "ev": 11.57
       }
      ],
      "equityVsVillainRange": 0.407
@@ -7494,14 +7501,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0018,
-       "ev": 10.26
+       "freq": 0.0002,
+       "ev": 10.28
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9982,
-       "ev": 11.6
+       "freq": 0.9998,
+       "ev": 11.59
       }
      ],
      "equityVsVillainRange": 0.294
@@ -7515,14 +7522,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0583,
-       "ev": 11.2
+       "freq": 0.0111,
+       "ev": 11.67
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9417,
-       "ev": 12.27
+       "freq": 0.9889,
+       "ev": 12.25
       }
      ],
      "equityVsVillainRange": 0.522
@@ -7536,13 +7543,13 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.4771,
-       "ev": 11.26
+       "freq": 0.4757,
+       "ev": 11.43
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.5229,
+       "freq": 0.5243,
        "ev": 11.94
       }
      ],
@@ -7554,26 +7561,26 @@ export const PRACTICE_BANK = {
    ],
    "meta": {
     "source": "本仓库 solveCore 近似均衡求解（V1.41 模型 · 翻前范围图谱驱动 · 逐手牌条件策略）",
-    "iterations": 80000,
+    "iterations": 600000,
     "exploitabilityMbb": 0,
     "stopReason": "iterations",
     "converged": false,
-    "durationMs": 298,
+    "durationMs": 1033,
     "rangeNote": "对手 BTN 开池（2.50x）→ 跟 BB 3bet（9.00x） · 范围收窄至全范围 13.0%（GTO 图谱基准 17.3%，其中等效平跟 14.2% · 结构修正 0.75 × 风格 ×1.00） · 实际 230 组合 / 1326 · 本位置对（BTN>BB）中「总是加注」的牌已剔除（KK AKs：对手只 call 未再加注，这些牌不在他范围里） · 混合档（AA QQ AJo JJ A3s：一半跟注一半加注，已按半权重计入）",
     "actions": [
      {
       "type": "CHECK",
       "sizeBB": null,
       "label": "过牌",
-      "freq": 0.2466,
-      "ev": 10.49
+      "freq": 0.2422,
+      "ev": 10.47
      },
      {
       "type": "BET",
       "sizeBB": 9,
       "label": "下注 9.0 BB",
-      "freq": 0.7534,
-      "ev": 12.12
+      "freq": 0.7578,
+      "ev": 12.13
      }
     ]
    }
@@ -7684,8 +7691,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.312,
-      "raise": 0.688,
+      "call": 0.303,
+      "raise": 0.697,
       "main": "raise",
       "mix": true,
       "n": 3,
@@ -7712,8 +7719,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.038,
-      "raise": 0.962,
+      "call": 0.005,
+      "raise": 0.995,
       "main": "raise",
       "mix": false,
       "n": 3,
@@ -7740,8 +7747,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.038,
-      "raise": 0.962,
+      "call": 0.005,
+      "raise": 0.995,
       "main": "raise",
       "mix": false,
       "n": 3,
@@ -7768,8 +7775,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.716,
-      "raise": 0.284,
+      "call": 0.692,
+      "raise": 0.308,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -7810,8 +7817,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.207,
-      "raise": 0.793,
+      "call": 0.174,
+      "raise": 0.826,
       "main": "raise",
       "mix": true,
       "n": 3,
@@ -7896,8 +7903,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.035,
-      "raise": 0.965,
+      "call": 0.029,
+      "raise": 0.971,
       "main": "raise",
       "mix": false,
       "n": 6,
@@ -7911,8 +7918,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.424,
-      "raise": 0.576,
+      "call": 0.409,
+      "raise": 0.591,
       "main": "raise",
       "mix": true,
       "n": 12,
@@ -7929,8 +7936,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.075,
-      "raise": 0.925,
+      "call": 0.01,
+      "raise": 0.99,
       "main": "raise",
       "mix": false,
       "n": 3,
@@ -7942,8 +7949,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.012,
-      "raise": 0.988,
+      "call": 0.002,
+      "raise": 0.998,
       "main": "raise",
       "mix": false,
       "n": 4,
@@ -7977,8 +7984,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.333,
-      "raise": 0.667,
+      "call": 0.31,
+      "raise": 0.69,
       "main": "raise",
       "mix": true,
       "n": 12,
@@ -7993,8 +8000,8 @@ export const PRACTICE_BANK = {
     [
      {
       "fold": 0,
-      "call": 0.43,
-      "raise": 0.57,
+      "call": 0.426,
+      "raise": 0.574,
       "main": "raise",
       "mix": true,
       "n": 4,
@@ -8007,8 +8014,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.221,
-      "raise": 0.779,
+      "call": 0.214,
+      "raise": 0.786,
       "main": "raise",
       "mix": true,
       "n": 4,
@@ -8021,8 +8028,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.236,
-      "raise": 0.764,
+      "call": 0.185,
+      "raise": 0.815,
       "main": "raise",
       "mix": true,
       "n": 3,
@@ -8034,8 +8041,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.43,
-      "raise": 0.57,
+      "call": 0.426,
+      "raise": 0.574,
       "main": "raise",
       "mix": true,
       "n": 4,
@@ -8053,8 +8060,8 @@ export const PRACTICE_BANK = {
      null,
      {
       "fold": 0,
-      "call": 0.589,
-      "raise": 0.411,
+      "call": 0.571,
+      "raise": 0.429,
       "main": "call",
       "mix": true,
       "n": 4,
@@ -8067,8 +8074,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.229,
-      "raise": 0.771,
+      "call": 0.188,
+      "raise": 0.812,
       "main": "raise",
       "mix": true,
       "n": 4,
@@ -8081,8 +8088,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.279,
-      "raise": 0.721,
+      "call": 0.241,
+      "raise": 0.759,
       "main": "raise",
       "mix": true,
       "n": 4,
@@ -8095,8 +8102,8 @@ export const PRACTICE_BANK = {
      },
      {
       "fold": 0,
-      "call": 0.207,
-      "raise": 0.793,
+      "call": 0.174,
+      "raise": 0.826,
       "main": "raise",
       "mix": true,
       "n": 6,
@@ -8119,14 +8126,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0072,
-       "ev": 10.86
+       "freq": 0.001,
+       "ev": 10.89
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9928,
-       "ev": 11.32
+       "freq": 0.999,
+       "ev": 11.31
       }
      ],
      "equityVsVillainRange": 0.913
@@ -8140,14 +8147,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.3312,
+       "freq": 0.3621,
        "ev": 10.48
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.6688,
-       "ev": 11.29
+       "freq": 0.6379,
+       "ev": 11.32
       }
      ],
      "equityVsVillainRange": 0.933
@@ -8161,14 +8168,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.4429,
-       "ev": 10.18
+       "freq": 0.4467,
+       "ev": 10.2
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.5571,
-       "ev": 11.33
+       "freq": 0.5533,
+       "ev": 11.32
       }
      ],
      "equityVsVillainRange": 0.954
@@ -8182,14 +8189,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.1076,
-       "ev": 10.08
+       "freq": 0.1062,
+       "ev": 10.11
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.8924,
-       "ev": 10.36
+       "freq": 0.8938,
+       "ev": 10.33
       }
      ],
      "equityVsVillainRange": 0.848
@@ -8203,14 +8210,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.5054,
-       "ev": 9.73
+       "freq": 0.516,
+       "ev": 9.74
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.4946,
-       "ev": 10.24
+       "freq": 0.484,
+       "ev": 10.18
       }
      ],
      "equityVsVillainRange": 0.8
@@ -8224,13 +8231,13 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0002,
-       "ev": 9.79
+       "freq": 0,
+       "ev": 9.8
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9998,
+       "freq": 1,
        "ev": 10.47
       }
      ],
@@ -8245,14 +8252,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0034,
-       "ev": 9.88
+       "freq": 0.0005,
+       "ev": 9.87
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9966,
-       "ev": 10.05
+       "freq": 0.9995,
+       "ev": 10.07
       }
      ],
      "equityVsVillainRange": 0.726
@@ -8266,14 +8273,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.4315,
-       "ev": 10.51
+       "freq": 0.2797,
+       "ev": 10.54
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.5685,
-       "ev": 10.61
+       "freq": 0.7203,
+       "ev": 10.6
       }
      ],
      "equityVsVillainRange": 0.715
@@ -8287,13 +8294,13 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.3701,
-       "ev": 10.4
+       "freq": 0.3179,
+       "ev": 10.41
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.6299,
+       "freq": 0.6821,
        "ev": 10.09
       }
      ],
@@ -8308,14 +8315,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.9951,
-       "ev": 10.26
+       "freq": 0.9993,
+       "ev": 10.27
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.0049,
-       "ev": 9.91
+       "freq": 0.0007,
+       "ev": 9.92
       }
      ],
      "equityVsVillainRange": 0.516
@@ -8329,14 +8336,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.9993,
-       "ev": 10.27
+       "freq": 0.9999,
+       "ev": 10.29
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.0007,
-       "ev": 10.22
+       "freq": 0.0001,
+       "ev": 10.19
       }
      ],
      "equityVsVillainRange": 0.523
@@ -8350,14 +8357,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0002,
-       "ev": 10.11
+       "freq": 0,
+       "ev": 10.06
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9998,
-       "ev": 11.01
+       "freq": 1,
+       "ev": 11
       }
      ],
      "equityVsVillainRange": 0.6
@@ -8371,13 +8378,13 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.4492,
+       "freq": 0.4331,
        "ev": 10.16
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.5508,
+       "freq": 0.5669,
        "ev": 10.39
       }
      ],
@@ -8392,14 +8399,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.1483,
+       "freq": 0.0363,
        "ev": 10.19
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.8517,
-       "ev": 10.51
+       "freq": 0.9637,
+       "ev": 10.5
       }
      ],
      "equityVsVillainRange": 0.359
@@ -8413,14 +8420,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.997,
-       "ev": 9.78
+       "freq": 0.9996,
+       "ev": 9.79
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.003,
-       "ev": 9.87
+       "freq": 0.0004,
+       "ev": 9.88
       }
      ],
      "equityVsVillainRange": 0.351
@@ -8434,14 +8441,14 @@ export const PRACTICE_BANK = {
       {
        "type": "CHECK",
        "label": "过牌",
-       "freq": 0.0054,
+       "freq": 0.0007,
        "ev": 10.03
       },
       {
        "type": "BET",
        "label": "下注 9.0 BB",
-       "freq": 0.9946,
-       "ev": 10.18
+       "freq": 0.9993,
+       "ev": 10.2
       }
      ],
      "equityVsVillainRange": 0.282
@@ -8452,26 +8459,26 @@ export const PRACTICE_BANK = {
    ],
    "meta": {
     "source": "本仓库 solveCore 近似均衡求解（V1.41 模型 · 翻前范围图谱驱动 · 逐手牌条件策略）",
-    "iterations": 80000,
+    "iterations": 600000,
     "exploitabilityMbb": 0,
     "stopReason": "iterations",
     "converged": false,
-    "durationMs": 292,
+    "durationMs": 1034,
     "rangeNote": "对手 BTN 开池（2.50x）→ 跟 BB 3bet（9.00x） · 范围收窄至全范围 13.0%（GTO 图谱基准 17.3%，其中等效平跟 14.2% · 结构修正 0.75 × 风格 ×1.00） · 实际 230 组合 / 1326 · 本位置对（BTN>BB）中「总是加注」的牌已剔除（KK AKs：对手只 call 未再加注，这些牌不在他范围里） · 混合档（AA QQ AJo JJ A3s：一半跟注一半加注，已按半权重计入）",
     "actions": [
      {
       "type": "CHECK",
       "sizeBB": null,
       "label": "过牌",
-      "freq": 0.2326,
-      "ev": 9.81
+      "freq": 0.2144,
+      "ev": 9.82
      },
      {
       "type": "BET",
       "sizeBB": 9,
       "label": "下注 9.0 BB",
-      "freq": 0.7674,
-      "ev": 11.07
+      "freq": 0.7856,
+      "ev": 11.06
      }
     ]
    }
