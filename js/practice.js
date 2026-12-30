@@ -13,15 +13,15 @@
  *     其余为「错误」。EV 损失只在求解器题库中给出（手牌级口径）。
  *  4. 每个选项对应的范围 = 该动作在 13×13 类别格上的频率矩阵，可直接渲染热力图。
  */
-import { RANKS, SUITS, SUIT_SYM, classLabel, emptyMatrix, rankStrength } from './cards.js?v=1.42.0';
+import { RANKS, SUITS, SUIT_SYM, classLabel, emptyMatrix, rankStrength } from './cards.js?v=1.43.0';
 import {
   RFI_9MAX, RFI_6MAX, RFI_BB_APPROX, AGGR_3BET, AGGR_4BET, AGGR_5BET,
   DEF_5BET, DEF_6BET, expandProfile, expandSpec, classIndex, classCombos
-} from './preflop-ranges.js?v=1.42.0';
-import { V3BET_PROFILES, v3betProfile, coldCallClassWeight } from './range-by-action.js?v=1.42.0';
-import { deriveState } from './hand.js?v=1.42.0';
+} from './preflop-ranges.js?v=1.43.0';
+import { V3BET_PROFILES, v3betProfile, coldCallClassWeight } from './range-by-action.js?v=1.43.0';
+import { deriveState } from './hand.js?v=1.43.0';
 export { V3BET_PROFILES, v3betProfile };
-import { PRACTICE_BANK } from './practice-bank.js?v=1.42.0';
+import { PRACTICE_BANK } from './practice-bank.js?v=1.43.0';
 
 const POS_CLASS = {
   UTG: 'EP', 'UTG+1': 'EP', 'UTG+2': 'EP', LJ: 'EP', HJ: 'EP', MP: 'EP',
@@ -93,7 +93,11 @@ function finishChart(freq, heroRange, meta) {
 function attachOptions(chart, optionDefs) {
   const options = optionDefs.map((o, i) => ({ ...o, index: i }));
   const vectors = new Map();
-  for (const [label, f] of chart.freq) vectors.set(label, options.map(o => f[o.freqKey] || 0));
+  const labels = chart.fullDeck ? ALL_LABELS : chart.heroRange;
+  for (const label of labels) {
+    const f = chart.freq.get(label) || (chart.fullDeck ? { fold: 1, call: 0, raise: 0 } : emptyFreq());
+    vectors.set(label, options.map(o => f[o.freqKey] || 0));
+  }
   return { ...chart, options, vectors };
 }
 function allLabels() {
@@ -138,9 +142,11 @@ export function rfiChart(pos, tableSize = 9) {
     addFreq(freq, c.label, 'raise', c.weight);
     if (c.weight < 1) addFreq(freq, c.label, 'fold', 1 - c.weight);
   }
+  // V1.43：开池题面向全牌堆发牌，范围外手牌 100% 弃牌，必须进入弃牌范围表
+  for (const label of ALL_LABELS) if (!freq.has(label)) addFreq(freq, label, 'fold', 1);
   return finishChart(freq, heroRange, {
-    title: `${p} 开池`, source, approx,
-    note: 'v 档总是加注；h 档一半加注一半弃牌。表中只列出该位置本应开池的手牌（范围外已在开池前弃牌）。'
+    title: `${p} 开池`, source, approx, fullDeck: true,
+    note: 'v 档总是加注；h 档一半加注一半弃牌；其余手牌 100% 弃牌。'
   });
 }
 
@@ -164,7 +170,7 @@ export function vsOpenChart(heroPos, openerPos, tableSize = 9) {
   return finishChart(freq, ALL_LABELS, {
     title: `${heroPos} 面对 ${openerPos} 开池`,
     source: 'AGGR_3BET 加注方图谱 + 冷跟注平跟倾向表（V1.41）',
-    approx: false,
+    approx: false, fullDeck: true,
     note: '3bet 为极化范围（AA/KK/QQ/AK 价值 + A5s 等阻断诈唬）；平跟为位置感知冷跟注范围；其余弃牌。'
   });
 }
@@ -302,7 +308,36 @@ export const LESSON_GROUPS = ['开池加注', 'VS 开池加注', 'VS 3Bet', 'VS 
 
 export function lessonById(id) { return LESSONS.find(l => l.id === id) || null; }
 
-/* ---------------- 确定性题目生成 ---------------- */
+/* ---------------- 随机发牌（V1.43）与确定性题目生成 ---------------- */
+
+/** 生成 32 位随机种子；同一 seed 可完全复现同一道题（用于错题本重做） */
+export function randomSeed() {
+  const a = new Uint32Array(1);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(a);
+  else a[0] = Math.floor(Math.random() * 4294967296);
+  return a[0] >>> 0;
+}
+export function mulberry32(seed) {
+  let a = (Number(seed) || 0) >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+/** 按组合数权重从手牌类别池随机抽一张 */
+export function weightedLabel(rng, labels) {
+  const weights = labels.map(l => classCombos(l));
+  const total = weights.reduce((a, b) => a + b, 0);
+  let r = rng() * total;
+  for (let i = 0; i < labels.length; i++) {
+    r -= weights[i];
+    if (r < 0) return labels[i];
+  }
+  return labels[labels.length - 1];
+}
 
 function hashStr(s) {
   let h = 2166136261;
@@ -404,30 +439,51 @@ export function generateQuestion(lesson, n = 0) {
       meta: { scenarioId: lesson.scenarioId, pot: sc.pot, facingBet: sc.facingBet, boardText: sc.board.join(' '), solver: sc.meta }
     };
   }
-  let chart, options, heroCards, hand;
-  const hero = lesson.openerPos || lesson.pos;
-  const villain = lesson.villainPos || lesson.reraiserPos || lesson.openerPos || 'BB';
+  return preflopQuestion(lesson, qid, idx, null);
+}
+
+/** 按关卡构造翻前决策频率表 */
+export function preflopChartFor(lesson) {
+  let options;
   if (lesson.kind === 'rfi') {
     options = [OPT.FOLD, OPT.RAISE(`加注 ${lesson.openTo} BB`)];
-    chart = attachOptions(rfiChart(lesson.pos, lesson.size), options);
+    return attachOptions(rfiChart(lesson.pos, lesson.size), options);
   } else if (lesson.kind === 'vs_open') {
     options = [OPT.FOLD, OPT.CALL, OPT.RAISE(`3bet ${lesson.threeBetTo} BB`)];
-    chart = attachOptions(vsOpenChart(lesson.pos, lesson.openerPos, lesson.size), options);
+    return attachOptions(vsOpenChart(lesson.pos, lesson.openerPos, lesson.size), options);
   } else if (lesson.kind === 'vs3bet') {
     options = [OPT.FOLD, OPT.CALL, OPT.RAISE(`4bet ${lesson.fourBetTo} BB`)];
-    chart = attachOptions(vs3betChart(lesson.openerPos, lesson.reraiserPos), options);
+    return attachOptions(vs3betChart(lesson.openerPos, lesson.reraiserPos), options);
   } else if (lesson.kind === 'vs_higher') {
     options = lesson.tier === 6 ? [OPT.FOLD, OPT.CALL] : [OPT.FOLD, OPT.CALL, OPT.ALLIN('6bet 全下')];
-    chart = attachOptions(vsHigherBetChart(lesson.pos, lesson.tier), options);
-  } else return null;
-  options = chart.options;
+    return attachOptions(vsHigherBetChart(lesson.pos, lesson.tier), options);
+  }
+  return null;
+}
 
-  const pool = orderedPool(chart, lesson.id);
-  if (!pool.length) return null;
-  const handLabel = pool[idx % pool.length];
-  const pick = Math.floor(idx / pool.length);
-  heroCards = labelToCards(handLabel, [], pick);
-  hand = {
+function preflopQuestion(lesson, qid, idx, seed) {
+  const chart = preflopChartFor(lesson);
+  if (!chart) return null;
+  const options = chart.options;
+  const hero = lesson.openerPos || lesson.pos;
+  const villain = lesson.villainPos || lesson.reraiserPos || lesson.openerPos || 'BB';
+  let handLabel, pick;
+  if (seed != null) {
+    // V1.43 随机发牌：按组合数加权抽类别，再随机抽花色组合
+    const rng = mulberry32(seed);
+    const pool = chart.fullDeck ? ALL_LABELS : chart.heroRange;
+    if (!pool.length) return null;
+    handLabel = weightedLabel(rng, pool);
+    pick = Math.floor(rng() * 64);
+  } else {
+    const pool = orderedPool(chart, lesson.id);
+    if (!pool.length) return null;
+    handLabel = pool[idx % pool.length];
+    pick = Math.floor(idx / pool.length);
+  }
+  const heroCards = labelToCards(handLabel, [], pick);
+  if (!heroCards || heroCards.length !== 2) return null;
+  const hand = {
     id: 'practice_' + qid, game: 'NLHE', stakes: { sb: 1, bb: 2 },
     tableSize: lesson.size || 9, positions: { hero, villain },
     heroCards: heroCards.slice(), board: [], deadCards: [],
@@ -435,12 +491,20 @@ export function generateQuestion(lesson, n = 0) {
     sizes: [0.33, 0.67], mode: 'gto', preset: 'fast'
   };
   return {
-    qid, lessonId: lesson.id, lessonTitle: lesson.title, group: lesson.group,
+    qid, seed: seed == null ? undefined : seed,
+    lessonId: lesson.id, lessonTitle: lesson.title, group: lesson.group,
     source: chart.source, note: chart.note, chart,
     kind: lesson.kind, handLabel, heroCards, board: [],
     hand, options,
     meta: { tier: lesson.kind === 'vs_higher' ? lesson.tier : undefined, pot: deriveState(hand, hand.actions.length).pot }
   };
+}
+
+/** V1.43：按随机种子发一道翻前题（翻后由 practice-random.js 实时求解） */
+export function generateRandomQuestion(lesson, seed = randomSeed()) {
+  if (!lesson || lesson.kind === 'postflop') return null;
+  const s = (Number(seed) || 0) >>> 0;
+  return preflopQuestion(lesson, `${lesson.id}#r${s}`, 0, s);
 }
 
 /* ---------------- 判分与「不同选择代表的范围」 ---------------- */
@@ -459,7 +523,7 @@ export function gradeAnswer(question, chosenIndex) {
   let evLossBB = null, eqVsVillainRange = null;
   if (question.kind === 'postflop') {
     const sc = PRACTICE_BANK.scenarios[question.meta.scenarioId];
-    const h = sc && sc.hands && sc.hands[question.handLabel];
+    const h = question.focus || (sc && sc.hands && sc.hands[question.handLabel]);
     if (h && Array.isArray(h.strategy)) {
       eqVsVillainRange = h.equityVsVillainRange;
       const bestEV = Math.max(...h.strategy.map(a => a.ev || 0));
@@ -493,7 +557,8 @@ export function optionRange(question, optionIndex) {
   const matrix = emptyMatrix();
   let combos = 0, seat = 0, heroRangeCombos = 0;
   const labels = [];
-  const heroRange = new Set(question.chart.heroRange);
+  const nodeRange = question.chart.fullDeck ? ALL_LABELS : (question.chart.heroRange || []);
+  const nodeCombos = nodeRange.reduce((a, l) => a + classCombos(l), 0);
   for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
     const label = classLabel(i, j);
     const vec = question.chart.vectors.get(label);
@@ -503,24 +568,23 @@ export function optionRange(question, optionIndex) {
     matrix[i][j] = +w.toFixed(3);
     combos += c * w;
     if (w >= 0.5) seat += c;
-    if (heroRange.has(label)) {
-      heroRangeCombos += c;
-      labels.push({ label, weight: w, combos: c });
-    }
+    labels.push({ label, weight: w, combos: c });
   }
   labels.sort((a, b) => b.weight - a.weight || (STRENGTH_MAP.get(b.label) || 0) - (STRENGTH_MAP.get(a.label) || 0));
   return {
     key: optionIndex, matrix,
     effCombos: Math.round(combos), seatCombos: seat,
     pctFull: +(combos / 1326 * 100).toFixed(1),
-    pctHeroRange: heroRangeCombos ? +(combos / heroRangeCombos * 100).toFixed(1) : 0,
-    heroRangeCombos,
+    pctHeroRange: nodeCombos ? +(combos / nodeCombos * 100).toFixed(1) : 0,
+    heroRangeCombos: nodeCombos,
     always: labels.filter(x => x.weight >= 0.9).map(x => x.label),
     mixed: labels.filter(x => x.weight > 0 && x.weight < 0.9).map(x => ({ label: x.label, weight: x.weight }))
   };
 }
 
 /* ---------------- 掌握度 / 错题本（localStorage，绝不触碰业务台账） ---------------- */
+/** V1.43：每个场景需累计答对（含可接受混合）20 题才算通过并解锁下一关 */
+export const PASS_TARGET = 20;
 const STATE_KEY = 'poker_practice_state_v1';
 const DEFAULT_STATE = { mastery: {}, mistakes: [], totalAnswered: 0, unlockedAll: false };
 
@@ -542,13 +606,14 @@ export function savePracticeState(s) {
 export function masteryOf(state, lessonId) {
   const m = (state && state.mastery && state.mastery[lessonId]) || { correct: 0, total: 0 };
   const correct = Number(m.correct) || 0, total = Number(m.total) || 0;
-  return { correct, total, pct: total ? Math.round(correct / total * 100) : null };
+  return { correct, total, pct: total ? Math.round(correct / total * 100) : null, passed: correct >= PASS_TARGET };
+}
+export function isLessonPassed(state, lessonId) {
+  return masteryOf(state, lessonId).passed;
 }
 export function isLessonUnlocked(state, index) {
   if (!state || state.unlockedAll || index <= 0) return true;
-  const prev = LESSONS[index - 1];
-  const m = masteryOf(state, prev.id);
-  return m.total >= 5 && m.pct >= 60;
+  return isLessonPassed(state, LESSONS[index - 1].id);
 }
 export function recordPracticeAnswer(state, question, grade) {
   const s = state || { ...DEFAULT_STATE, mastery: {}, mistakes: [] };
@@ -560,8 +625,10 @@ export function recordPracticeAnswer(state, question, grade) {
   if (grade.status === 'wrong') {
     s.mistakes = s.mistakes.filter(x => x.qid !== question.qid);
     s.mistakes.unshift({
-      qid: question.qid, lessonId: question.lessonId, lessonTitle: question.lessonTitle,
+      qid: question.qid, seed: question.seed, lessonId: question.lessonId, lessonTitle: question.lessonTitle,
       handLabel: question.handLabel, heroCards: question.heroCards.slice(),
+      board: (question.board || []).slice(),
+      optionLabels: (question.options || []).map(o => o.label),
       chosen: grade.chosenIndex, correct: grade.bestIndices.slice(),
       at: new Date().toISOString()
     });

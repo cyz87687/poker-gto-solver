@@ -2784,5 +2784,96 @@ console.log('\n[45] V1.40 位置对应对表 + 范围随街更新 + 隐含赔率
   }
 }
 
+/* ---------------- V1.43：范围表色彩 / 随机发牌 / 20 题通关 ---------------- */
+{
+  const P = await import('../js/practice.js');
+  const PU = await import('../js/practice-ui.js');
+  const PR = await import('../js/practice-random.js');
+
+  /* ① 范围表色值按十六进制两位解析，无 NaN 且三档色调正确 */
+  {
+    const q = P.generateQuestion(P.LESSONS.find(l => l.id === 'rfi-btn'), 0);
+    const g = P.gradeAnswer(q, 1);
+    const html = PU.practiceRangeGridHtml(P.optionRange(q, 1), q.handLabel, 'raise');
+    const callHtml = PU.practiceRangeGridHtml(P.optionRange(q, 1), q.handLabel, 'call');
+    const foldHtml = PU.practiceRangeGridHtml(P.optionRange(q, 0), q.handLabel, 'fold');
+    ok('[V1.43] 范围热力图无 NaN 背景且三档色值与频率面板同源',
+      !html.includes('NaN') && html.includes('rgb(217,43,43)') &&
+      callHtml.includes('rgb(59,91,219)') && foldHtml.includes('rgb(107,119,135)') &&
+      g.status !== 'wrong');
+    const f = P.optionRange(q, 0), r = P.optionRange(q, 1);
+    ok('[V1.43] RFI 弃牌范围覆盖全牌堆，加注与弃牌组合数之和 = 1326',
+      r.effCombos + f.effCombos === 1326 && Math.abs(r.pctFull + f.pctFull - 100) < 0.2,
+      `raise=${r.effCombos} fold=${f.effCombos}`);
+  }
+
+  /* ② 翻前随机发牌：seed 可复现、不同 seed 产生不同牌、频率向量归一 */
+  {
+    const pre = P.LESSONS.filter(l => l.kind !== 'postflop');
+    let bad = 0, distinct = 0;
+    for (const l of pre) {
+      const a = P.generateRandomQuestion(l, 20261230);
+      const b = P.generateRandomQuestion(l, 20261230);
+      if (!a || !b || a.qid !== b.qid || a.heroCards.join() !== b.heroCards.join()) bad++;
+      const seen = new Set();
+      for (let k = 0; k < 20; k++) {
+        const q = P.generateRandomQuestion(l, 1000 + k * 7919);
+        if (!q || q.heroCards.length !== 2 || q.heroCards[0] === q.heroCards[1]) { bad++; continue; }
+        seen.add(q.heroCards.join());
+        const vec = q.chart.vectors.get(q.handLabel);
+        if (!vec || Math.abs(vec.reduce((x, y) => x + y, 0) - 1) > 0.02) bad++;
+        const best = vec.indexOf(Math.max(...vec));
+        if (P.gradeAnswer(q, best).status === 'wrong') bad++;
+        if (P.optionRange(q, best).effCombos <= 0) bad++;
+      }
+      distinct += seen.size;
+    }
+    ok('[V1.43] 翻前随机发牌可复现、牌组合法且频率归一/判分自洽', bad === 0, `异常 ${bad}`);
+    ok('[V1.43] 翻前随机发牌具备充分多样性（14 关×20 题）', distinct >= 14 * 15, `${distinct}/280 种不同手牌`);
+  }
+
+  /* ③ 翻后随机牌面 + solveCore 实时求解，非固定牌面表 */
+  {
+    let bad = 0, boards = new Set();
+    for (const sc of PR.RANDOM_POSTFLOP) {
+      const l = P.LESSONS.find(x => x.id === sc.lessonId);
+      for (const seed of [11, 29, 47]) {
+        const q = PR.buildPostflopQuestion(l, seed);
+        if (!q) { bad++; continue; }
+        boards.add(sc.lessonId + ':' + q.board.join(' '));
+        if (q.board.length !== sc.boardRule.n) bad++;
+        if (q.heroCards.some(c => q.board.includes(c))) bad++;
+        if (q.board.some(c => q.board.filter(x => x[0] === c[0]).length > 1)) bad++;
+        if (sc.boardRule.topRank != null && Math.max(...q.board.map(c => '23456789TJQKA'.indexOf(c[0]))) !== sc.boardRule.topRank) bad++;
+        const vec = q.chart.vectors.get(q.handLabel);
+        if (!vec || vec.length !== q.options.length || Math.abs(vec.reduce((a, b) => a + b, 0) - 1) > 0.02) bad++;
+        const best = vec.indexOf(Math.max(...vec));
+        const g = P.gradeAnswer(q, best);
+        if (g.status === 'wrong' || g.evLossBB == null) bad++;
+        if (P.optionRange(q, best).effCombos <= 0) bad++;
+        if (!(q.meta.solver.iterations > 0)) bad++;
+      }
+    }
+    ok('[V1.43] 翻后随机公共牌/手牌实时求解，向量归一且 EV 来自解算结果', bad === 0, `异常 ${bad}`);
+    ok('[V1.43] 翻后牌谱随 seed 变化（非固定牌面）', boards.size >= 21, `${boards.size}/21 个不同牌面`);
+  }
+
+  /* ④ 每关 20 题通关与解锁 */
+  {
+    const mk = (correct, total = correct) => ({ mastery: { 'rfi-btn': { correct, total } }, mistakes: [], totalAnswered: total, unlockedAll: false });
+    ok('[V1.43] 通关门槛为每关答对 20 题',
+      P.PASS_TARGET === 20 && !P.isLessonPassed(mk(19), 'rfi-btn') && P.isLessonPassed(mk(20), 'rfi-btn'));
+    ok('[V1.43] 上一关未满 20 题时下一关锁定，满 20 题后解锁',
+      !P.isLessonUnlocked(mk(19), 1) && P.isLessonUnlocked(mk(20), 1));
+    const q = P.generateRandomQuestion(P.LESSONS[0], 777);
+    const s = P.recordPracticeAnswer(mk(0), q, P.gradeAnswer(q, 0));
+    ok('[V1.43] 错题记录保存 seed 与选项文案以支持随机题重做',
+      s.mistakes.length === 1 && s.mistakes[0].seed === 777 && s.mistakes[0].optionLabels.length === q.options.length);
+    const map = PU.practiceMapHtml(mk(19, 25));
+    ok('[V1.43] 课程地图显示 x/20 通关进度与已通过标记',
+      map.includes('通关 19/20') && !map.includes('已通过</span>') && PU.practiceMapHtml(mk(20, 25)).includes('已通过</span>'));
+  }
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);
 if (fail) process.exit(1);

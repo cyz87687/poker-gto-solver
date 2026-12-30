@@ -2,8 +2,8 @@
  * 视觉语言对齐参考图：关卡地图（掌握度 / 训练价值 / 错题本 / 解锁）、
  * 深色牌桌作答、即时对错反馈、每个选择对应的 13×13 手牌范围。
  */
-import { RANKS, SUIT_SYM, SUITS, classLabel, isRed } from './cards.js?v=1.42.0';
-import { LESSONS, LESSON_GROUPS, lessonById, masteryOf, isLessonUnlocked, generateQuestion, optionRange } from './practice.js?v=1.42.0';
+import { RANKS, SUIT_SYM, SUITS, classLabel, isRed } from './cards.js?v=1.43.0';
+import { LESSONS, LESSON_GROUPS, masteryOf, isLessonUnlocked, isLessonPassed, optionRange, PASS_TARGET } from './practice.js?v=1.43.0';
 
 const escv = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = v => (Number(v) * 100).toFixed(0) + '%';
@@ -27,7 +27,9 @@ function cardHtml(code) {
 export function practiceRangeGridHtml(range, focusLabel, toneKey) {
   const tone = TONE[toneKey] || TONE.raise;
   const base = toneKey === 'fold' ? [244, 246, 249] : toneKey === 'call' ? [235, 241, 255] : [255, 238, 238];
-  const solid = tone.solid.match(/\d+/g).map(Number);
+  // V1.43：十六进制色值必须按两位一组解析；旧版 \\d+ 对 #d92b2b 只截出 ["92","2"] 导致 NaN 背景
+  const hex = tone.solid.replace('#', '');
+  const solid = [0, 2, 4].map(k => parseInt(hex.slice(k, k + 2), 16));
   let html = `<div class="pr-range-grid">`;
   html += '<div class="pr-hdr"></div>';
   for (let j = 12; j >= 0; j--) html += `<div class="pr-hdr">${RANKS[j]}</div>`;
@@ -47,9 +49,9 @@ export function practiceRangeGridHtml(range, focusLabel, toneKey) {
   return html + '</div>';
 }
 
-function masteryBar(p) {
-  const pctv = p == null ? 0 : p;
-  const filled = Math.round(pctv / 20);
+/** 通关进度条：5 格，每格 4 道通过题（累计 20 道即通关） */
+function masteryBar(m) {
+  const filled = Math.min(5, Math.floor(Math.max(0, m.correct || 0) / (PASS_TARGET / 5)));
   return `<div class="pr-bar">${[0, 1, 2, 3, 4].map(k => `<i class="${k < filled ? 'on' : ''}"></i>`).join('')}</div>`;
 }
 
@@ -57,6 +59,7 @@ function masteryBar(p) {
 export function practiceMapHtml(state) {
   const total = LESSONS.reduce((a, l) => { const m = masteryOf(state, l.id); return { correct: a.correct + m.correct, total: a.total + m.total }; }, { correct: 0, total: 0 });
   const overall = total.total ? Math.round(total.correct / total.total * 100) : null;
+  const passed = LESSONS.filter(l => isLessonPassed(state, l.id)).length;
   const mistakes = (state.mistakes || []).length;
   const groups = LESSON_GROUPS.map(g => {
     const items = LESSONS.map((l, idx) => ({ l, idx })).filter(x => x.l.group === g);
@@ -68,28 +71,38 @@ export function practiceMapHtml(state) {
         const wrong = (state.mistakes || []).filter(x => x.lessonId === l.id).length;
         return `<button class="pr-lesson-card${unlocked ? '' : ' is-locked'}" data-act="pr_open" data-id="${escv(l.id)}" ${unlocked ? '' : 'disabled'}>
           <div class="pr-lc-main">
-            <div class="pr-lc-title">${escv(l.title)} ${m.pct != null && m.pct >= 90 ? '<span class="pr-perfect">完美</span>' : ''}</div>
+            <div class="pr-lc-title">${escv(l.title)} ${m.passed ? '<span class="pr-perfect">已通过</span>' : ''}</div>
             <div class="pr-lc-sub">${escv(l.subtitle)}</div>
-            <div class="pr-mastery">掌握度 ${masteryBar(m.pct)} <b>${m.pct == null ? '--' : m.pct + '%'}</b></div>
+            <div class="pr-mastery">通关 ${Math.min(m.correct, PASS_TARGET)}/${PASS_TARGET} ${masteryBar(m)} <b>${m.pct == null ? '--' : m.pct + '%'}</b></div>
             <div class="pr-lc-foot"><span>训练价值：<b>${escv(l.weight)}</b></span><span>错题本：<b class="${wrong ? 'pr-wrong' : ''}">${wrong || '0'}</b></span></div>
           </div>
           <div class="pr-lc-side">${unlocked ? '<span class="pr-arrow">›</span>' : '<span class="pr-lock">🔒</span>'}</div>
         </button>`;
       }).join('')}</div>`;
   }).join('');
-  return `<div class="page-head"><div><h1>GTO 练习</h1><p class="sub">像做题一样练翻前 3bet 与翻后 3bet 底池 · 答完即判对错，并展示每个选择对应的手牌范围</p></div>
+  return `<div class="page-head"><div><h1>GTO 练习</h1><p class="sub">像做题一样练翻前 3bet 与翻后 3bet 底池 · 每关随机发牌，答完即判对错并展示范围</p></div>
     <div class="row" style="gap:6px">
       <button class="btn sm" data-act="pr_mistakes">错题本 ${mistakes ? `<b class="pr-wrong">${mistakes}</b>` : ''}</button>
       <button class="btn sm" data-act="pr_unlock">${state.unlockedAll ? '已解锁全部' : '解锁全部关卡'}</button>
     </div></div>
   <div class="pr-summary">
-    <div><span>累计答题</span><b>${total.total}</b></div>
-    <div><span>总体掌握度</span><b>${overall == null ? '--' : overall + '%'}</b></div>
+    <div><span>累计答对</span><b>${total.correct}</b></div>
+    <div><span>已通过关卡</span><b>${passed}/${LESSONS.length}</b></div>
     <div><span>错题数</span><b class="${mistakes ? 'pr-wrong' : ''}">${mistakes}</b></div>
-    <div><span>关卡</span><b>${LESSONS.length}</b></div>
+    <div><span>总正确率</span><b>${overall == null ? '--' : overall + '%'}</b></div>
   </div>
-  <div class="pr-note">范围口径：翻前题目来自 V1.41 已审计的 RFI / 3bet / 4bet–6bet GTO 图谱；翻后题目来自本仓库求解器对 3bet 底池真实牌面的逐手牌解。混合策略下与最高频动作差 ≤2pp 的选择判为「可接受混合」。</div>
+  <div class="pr-note">通关规则：每个场景累计答对（含可接受混合）<b>${PASS_TARGET} 道题</b>才算通过并解锁下一关；每道题的牌谱随机生成，翻后牌面由本仓库求解器实时求解。混合策略下与最高频动作差 ≤2pp 的选择判为「可接受混合」。</div>
   ${groups}`;
+}
+
+/** 翻后随机牌面求解中的占位 */
+export function practiceLoadingHtml(lesson) {
+  return `<div class="page-head"><div><h1>${escv(lesson ? lesson.title : 'GTO 练习')}</h1><p class="sub">随机牌面生成中</p></div>
+    <button class="btn sm ghost" data-act="pr_map">← 课程地图</button></div>
+  <div class="card" style="text-align:center;padding:36px 16px">
+    <div style="font-size:22px;font-weight:700;margin-bottom:8px">正在随机发牌并求解 GTO 策略…</div>
+    <div class="small muted">本题公共牌、Hero 手牌与下注尺度均随机生成，频率与 EV 由本仓库求解器实时计算</div>
+  </div>`;
 }
 
 /** 简约牌桌（对齐参考图：深色台面 + 座位 + 底池 + 手牌 + 公共牌 + 行动摘要） */
@@ -150,7 +163,7 @@ export function practiceDrillHtml(state, ui, q, grade) {
 
   return `<div class="pr-head-row">
     <button class="btn sm ghost" data-act="pr_map">← 课程地图</button>
-    <div class="pr-head-title"><b>${escv(q.lessonTitle)}</b><span class="tiny muted">第 ${(ui.index || 0) + 1} 题 · 掌握度 ${m.pct == null ? '--' : m.pct + '%'}</span></div>
+    <div class="pr-head-title"><b>${escv(q.lessonTitle)}</b><span class="tiny muted">第 ${(ui.index || 0) + 1} 题 · 本关通过 ${Math.min(m.correct, PASS_TARGET)}/${PASS_TARGET} · 正确率 ${m.pct == null ? '--' : m.pct + '%'}${m.passed ? ' · 已通过' : ''}</span></div>
     <button class="btn sm" data-act="pr_mistakes">错题本</button>
   </div>
   ${practiceTableHtml(q)}
@@ -193,14 +206,15 @@ export function practiceMistakesHtml(state) {
   ${list.length ? `<div class="pr-mistake-list">${list.map(x => {
     const l = LESSONS.find(z => z.id === x.lessonId);
     const seq = Number(String(x.qid || '').split('#')[1]) || 0;
-    const q = l ? generateQuestion(l, seq) : null;
-    const opts = q ? q.options : [];
-    const nameOf = i => (opts[i] && opts[i].label) || ({ fold: '弃牌', call: '跟注', raise: '加注' }[i] || String(i));
+    const names = Array.isArray(x.optionLabels) && x.optionLabels.length ? x.optionLabels : [];
+    const nameOf = i => names[i] || ({ 0: '弃牌 / 过牌', 1: '跟注 / 加注', 2: '加注' }[i] || String(i));
     const corr = (x.correct || []).map(nameOf).join(' 或 ');
-    return `<button class="pr-mistake" data-act="pr_replay" data-lesson="${escv(x.lessonId)}" data-seq="${seq}">
-      <div class="pr-mk-top"><b>${escv(l ? l.title : x.lessonTitle)}</b><span class="tiny muted">第 ${seq + 1} 题</span></div>
+    const seedAttr = x.seed != null ? ` data-seed="${escv(x.seed)}"` : '';
+    const boardTxt = (x.board || []).length ? ` · 牌面 ${x.board.join(' ')}` : '';
+    return `<button class="pr-mistake" data-act="pr_replay" data-lesson="${escv(x.lessonId)}" data-seq="${seq}"${seedAttr}>
+      <div class="pr-mk-top"><b>${escv(l ? l.title : x.lessonTitle)}</b><span class="tiny muted">${x.seed != null ? '随机题' : '第 ' + (seq + 1) + ' 题'}</span></div>
       <div class="pr-mk-cards">${(x.heroCards || []).map(cardHtml).join('')} <span class="pr-hand-cls">${escv(x.handLabel)}</span></div>
-      <div class="pr-mk-txt">你的选择：<b class="pr-wrong">${escv(nameOf(x.chosen))}</b> · 应选：<b>${escv(corr)}</b></div>
+      <div class="pr-mk-txt">你的选择：<b class="pr-wrong">${escv(nameOf(x.chosen))}</b> · 应选：<b>${escv(corr)}</b>${escv(boardTxt)}</div>
       <div class="pr-mk-go">重做本题 →</div>
     </button>`;
   }).join('')}</div>` : '<div class="card"><p class="small muted">暂无错题。去课程地图开始练习吧。</p></div>'}`;

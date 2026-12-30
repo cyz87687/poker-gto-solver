@@ -9,7 +9,7 @@ export const PRACTICE_BANK = {
   {
    "id": "post3_flop_ip_k72",
    "group": "翻后 · 3Bet 底池",
-   "title": "3bet 底池 · K72 彩虹面（面对 1/3 底池下注）",
+   "title": "3bet 底池 · K 高彩虹面（面对 1/3 底池下注）",
    "subtitle": "BTN 跟 BB 3bet · 翻牌 IP · 下注 6.5 BB",
    "weight": "极高",
    "kind": "postflop",
@@ -20,7 +20,7 @@ export const PRACTICE_BANK = {
   {
    "id": "post3_flop_ip_964",
    "group": "翻后 · 3Bet 底池",
-   "title": "3bet 底池 · 964 低牌面（面对 1/3 底池下注）",
+   "title": "3bet 底池 · 低牌彩虹面（面对 1/3 底池下注）",
    "subtitle": "BTN 跟 BB 3bet · 翻牌 IP · 下注 7 BB",
    "weight": "极高",
    "kind": "postflop",
@@ -31,7 +31,7 @@ export const PRACTICE_BANK = {
   {
    "id": "post3_flop_ip_a52",
    "group": "翻后 · 3Bet 底池",
-   "title": "3bet 底池 · A52 干燥 A 高面（面对 1/3 底池下注）",
+   "title": "3bet 底池 · A 高干燥面（面对 1/3 底池下注）",
    "subtitle": "BTN 跟 BB 3bet · 翻牌 IP · 下注 6.5 BB",
    "weight": "极高",
    "kind": "postflop",
@@ -42,7 +42,7 @@ export const PRACTICE_BANK = {
   {
    "id": "post3_turn_ip_k72t",
    "group": "翻后 · 3Bet 底池",
-   "title": "3bet 底池 · K72T 转牌（面对半池第二枪）",
+   "title": "3bet 底池 · K 高面转牌（面对半池第二枪）",
    "subtitle": "BTN 跟 BB 3bet · 翻牌跟注 · 转牌下注 16 BB",
    "weight": "高",
    "kind": "postflop",
@@ -53,7 +53,7 @@ export const PRACTICE_BANK = {
   {
    "id": "post3_river_ip_k72t3",
    "group": "翻后 · 3Bet 底池",
-   "title": "3bet 底池 · K72T3 河牌（面对 30 BB 大注）",
+   "title": "3bet 底池 · K 高面河牌（面对大注）",
    "subtitle": "BTN 跟 BB 3bet · 过牌到河牌 · BB 下注 30 BB",
    "weight": "极高",
    "kind": "postflop",
@@ -64,7 +64,7 @@ export const PRACTICE_BANK = {
   {
    "id": "post3_flop_oop_a73",
    "group": "翻后 · 3Bet 底池",
-   "title": "3bet 底池 · A73 先手方（OOP 过牌还是下注）",
+   "title": "3bet 底池 · A 高面先手方（OOP 过牌还是下注）",
    "subtitle": "BB 3bet 后 OOP 先动 · 过牌 / 下注 6.5 BB",
    "weight": "高",
    "kind": "postflop",
@@ -75,7 +75,7 @@ export const PRACTICE_BANK = {
   {
    "id": "post3_flop_oop_964",
    "group": "翻后 · 3Bet 底池",
-   "title": "3bet 底池 · 964 先手方（OOP 过牌还是下注）",
+   "title": "3bet 底池 · 低牌面先手方（OOP 过牌还是下注）",
    "subtitle": "BB 3bet 后 OOP 先动 · 过牌 / 下注 6.5 BB",
    "weight": "高",
    "kind": "postflop",
@@ -87,7 +87,7 @@ export const PRACTICE_BANK = {
  "scenarios": {
   "p3_flop_ip_k72": {
    "id": "p3_flop_ip_k72",
-   "title": "3bet 底池 · K72 彩虹面（面对 1/3 底池下注）",
+   "title": "3bet 底池 · K 高彩虹面（面对 1/3 底池下注）",
    "subtitle": "BTN 跟 BB 3bet · 翻牌 IP · 下注 6.5 BB",
    "note": "3bet 底池 SPR≈4.6，BB 翻牌 1/3 底池持续下注：顶对好踢脚与超对以跟注为主，强成牌混合加注，空气与弱听牌弃牌。",
    "board": [
@@ -1380,7 +1380,7 @@ export const PRACTICE_BANK = {
   },
   "p3_flop_ip_964": {
    "id": "p3_flop_ip_964",
-   "title": "3bet 底池 · 964 低牌面（面对 1/3 底池下注）",
+   "title": "3bet 底池 · 低牌彩虹面（面对 1/3 底池下注）",
    "subtitle": "BTN 跟 BB 3bet · 翻牌 IP · 下注 7 BB",
    "note": "低牌面里 AA/KK 是超对，BB 的 3bet 范围并无太多 9x 大牌；听牌与中对子应对价格敏感，注意阻挡与后门潜力。",
    "board": [
@@ -2669,7 +2669,7 @@ export const PRACTICE_BANK = {
   },
   "p3_flop_ip_a52": {
    "id": "p3_flop_ip_a52",
-   "title": "3bet 底池 · A52 干燥 A 高面（面对 1/3 底池下注）",
+   "title": "3bet 底池 · A 高干燥面（面对 1/3 底池下注）",
    "subtitle": "BTN 跟 BB 3bet · 翻牌 IP · 下注 6.5 BB",
    "note": "A 高面对 3bet 范围高度有利：BB 有大量 AK/AQ/A5s 等 A 牌，Hero 的 KK/QQ 面对持续下注只能按价格与踢脚精确取舍。",
    "board": [
@@ -3956,7 +3956,7 @@ export const PRACTICE_BANK = {
   },
   "p3_turn_ip_k72t": {
    "id": "p3_turn_ip_k72t",
-   "title": "3bet 底池 · K72T 转牌（面对半池第二枪）",
+   "title": "3bet 底池 · K 高面转牌（面对半池第二枪）",
    "subtitle": "BTN 跟 BB 3bet · 翻牌跟注 · 转牌下注 16 BB",
    "note": "转牌 T 改善了顺子听牌与两对组合；BB 过牌-跟注后转牌主动领打，价值/诈唬结构明显收窄，薄顶对与听牌要重算赔率。",
    "board": [
@@ -5371,7 +5371,7 @@ export const PRACTICE_BANK = {
   },
   "p3_river_ip_k72t3": {
    "id": "p3_river_ip_k72t3",
-   "title": "3bet 底池 · K72T3 河牌（面对 30 BB 大注）",
+   "title": "3bet 底池 · K 高面河牌（面对大注）",
    "subtitle": "BTN 跟 BB 3bet · 过牌到河牌 · BB 下注 30 BB",
    "note": "河牌大注要求按抓诈门槛（需胜率 ≈ facing/(pot+facing)）判断：单层顶对与弱两对面对价值/诈唬极化范围时差异显著。",
    "board": [
@@ -6686,7 +6686,7 @@ export const PRACTICE_BANK = {
   },
   "p3_flop_oop_a73": {
    "id": "p3_flop_oop_a73",
-   "title": "3bet 底池 · A73 先手方（OOP 过牌还是下注）",
+   "title": "3bet 底池 · A 高面先手方（OOP 过牌还是下注）",
    "subtitle": "BB 3bet 后 OOP 先动 · 过牌 / 下注 6.5 BB",
    "note": "3bet 方在 A 高面拥有范围与坚果优势，但对手跟 3bet 后同样有大量 Ax；OOP 需要用下注频率与尺度控制底池。",
    "board": [
@@ -7580,7 +7580,7 @@ export const PRACTICE_BANK = {
   },
   "p3_flop_oop_964": {
    "id": "p3_flop_oop_964",
-   "title": "3bet 底池 · 964 先手方（OOP 过牌还是下注）",
+   "title": "3bet 底池 · 低牌面先手方（OOP 过牌还是下注）",
    "subtitle": "BB 3bet 后 OOP 先动 · 过牌 / 下注 6.5 BB",
    "note": "低牌面 BB 的 3bet 范围以高张与对子为主，与对手跟 3bet 范围交叠少；这是 cbet 频率最高的典型牌面之一。",
    "board": [

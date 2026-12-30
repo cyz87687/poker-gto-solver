@@ -125,7 +125,7 @@ function optionsFromActions(acts) {
 const SCENARIOS = [
   {
     id: 'p3_flop_ip_k72', lessonId: 'post3_flop_ip_k72',
-    title: '3bet 底池 · K72 彩虹面（面对 1/3 底池下注）',
+    title: '3bet 底池 · K 高彩虹面（面对 1/3 底池下注）',
     subtitle: 'BTN 跟 BB 3bet · 翻牌 IP · 下注 6.5 BB',
     weight: '极高', heroPos: 'BTN', villainPos: 'BB', tableSize: 6, stackBB: 100,
     heroRangeMode: 'call3bet', v3Profile: 'BTN>BB',
@@ -140,7 +140,7 @@ const SCENARIOS = [
   },
   {
     id: 'p3_flop_ip_964', lessonId: 'post3_flop_ip_964',
-    title: '3bet 底池 · 964 低牌面（面对 1/3 底池下注）',
+    title: '3bet 底池 · 低牌彩虹面（面对 1/3 底池下注）',
     subtitle: 'BTN 跟 BB 3bet · 翻牌 IP · 下注 7 BB',
     weight: '极高', heroPos: 'BTN', villainPos: 'BB', tableSize: 6, stackBB: 100,
     heroRangeMode: 'call3bet', v3Profile: 'BTN>BB',
@@ -155,7 +155,7 @@ const SCENARIOS = [
   },
   {
     id: 'p3_flop_ip_a52', lessonId: 'post3_flop_ip_a52',
-    title: '3bet 底池 · A52 干燥 A 高面（面对 1/3 底池下注）',
+    title: '3bet 底池 · A 高干燥面（面对 1/3 底池下注）',
     subtitle: 'BTN 跟 BB 3bet · 翻牌 IP · 下注 6.5 BB',
     weight: '极高', heroPos: 'BTN', villainPos: 'BB', tableSize: 6, stackBB: 100,
     heroRangeMode: 'call3bet', v3Profile: 'BTN>BB',
@@ -170,7 +170,7 @@ const SCENARIOS = [
   },
   {
     id: 'p3_turn_ip_k72t', lessonId: 'post3_turn_ip_k72t',
-    title: '3bet 底池 · K72T 转牌（面对半池第二枪）',
+    title: '3bet 底池 · K 高面转牌（面对半池第二枪）',
     subtitle: 'BTN 跟 BB 3bet · 翻牌跟注 · 转牌下注 16 BB',
     weight: '高', heroPos: 'BTN', villainPos: 'BB', tableSize: 6, stackBB: 100,
     heroRangeMode: 'call3bet', v3Profile: 'BTN>BB',
@@ -186,7 +186,7 @@ const SCENARIOS = [
   },
   {
     id: 'p3_river_ip_k72t3', lessonId: 'post3_river_ip_k72t3',
-    title: '3bet 底池 · K72T3 河牌（面对 30 BB 大注）',
+    title: '3bet 底池 · K 高面河牌（面对大注）',
     subtitle: 'BTN 跟 BB 3bet · 过牌到河牌 · BB 下注 30 BB',
     weight: '极高', heroPos: 'BTN', villainPos: 'BB', tableSize: 6, stackBB: 100,
     heroRangeMode: 'call3bet', v3Profile: 'BTN>BB',
@@ -203,7 +203,7 @@ const SCENARIOS = [
   },
   {
     id: 'p3_flop_oop_a73', lessonId: 'post3_flop_oop_a73',
-    title: '3bet 底池 · A73 先手方（OOP 过牌还是下注）',
+    title: '3bet 底池 · A 高面先手方（OOP 过牌还是下注）',
     subtitle: 'BB 3bet 后 OOP 先动 · 过牌 / 下注 6.5 BB',
     weight: '高', heroPos: 'BB', villainPos: 'BTN', tableSize: 6, stackBB: 100,
     heroRangeMode: 'bb3bet',
@@ -217,7 +217,7 @@ const SCENARIOS = [
   },
   {
     id: 'p3_flop_oop_964', lessonId: 'post3_flop_oop_964',
-    title: '3bet 底池 · 964 先手方（OOP 过牌还是下注）',
+    title: '3bet 底池 · 低牌面先手方（OOP 过牌还是下注）',
     subtitle: 'BB 3bet 后 OOP 先动 · 过牌 / 下注 6.5 BB',
     weight: '高', heroPos: 'BB', villainPos: 'BTN', tableSize: 6, stackBB: 100,
     heroRangeMode: 'bb3bet',
