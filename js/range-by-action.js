@@ -19,8 +19,8 @@
  * 设计约束：仅用于本次求解；不写回 hand.ranges，不改动 IndexedDB 已录数据。
  * Hero 手牌已知，其范围保持原样，避免手牌条件频率因手牌被排除而退化。
  */
-import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS, eval7 } from './cards.js?v=1.41.0';
-import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.41.0';
+import { emptyMatrix, applyRangeWidth, matrixToCombos, rankStrength, RANKS, eval7 } from './cards.js?v=1.42.0';
+import { ARCHETYPE_PARAMS } from './archetypes.js?v=1.42.0';
 
 /** 52 choose 2 —— 全范围组合总数，宽度百分比以此为分母 */
 export const TOTAL_COMBOS = 1326;
@@ -702,7 +702,7 @@ import {
   AGGR_3BET, AGGR_4BET, AGGR_5BET, AGGR_6BET,
   DEF_4BET, DEF_5BET, DEF_6BET,
   expandProfile
-} from './preflop-ranges.js?v=1.41.0';
+} from './preflop-ranges.js?v=1.42.0';
 
 /** 位置 → 位置类（EP 覆盖 UTG~MP；与 OPENER_CLASS 同口径） */
 const POS_CLASS = { ...OPENER_CLASS };
@@ -899,7 +899,7 @@ const CALL3BET_CLAMP = [4, 30];
  *  r = 总是加注（4bet），c = 总是跟注，m = 一半跟一半加注，s = 一半跟一半全下，
  *  f = 一半弃一半跟（跟注频率 50%），n = 总是弃牌（不进范围）
  *  键：牌面标签（AA / AKs / KQo …） */
-const V3BET_PROFILES = {
+export const V3BET_PROFILES = {
   // BTN 面对 BB 3bet（盲注 3bet → 防守方可以很松地平跟）
   'BTN>BB': {
     r: ['KK', 'AKs'],
@@ -981,7 +981,7 @@ const V3BET_PROFILES = {
 };
 
 /** 该位置对的应对表；无精确数据时按「开池方早/晚 × 3bet 方盲注/后位」取最接近的一档 */
-function v3betProfile(openerPos, reraiserPos) {
+export function v3betProfile(openerPos, reraiserPos) {
   const key = `${openerPos}>${reraiserPos}`;
   if (V3BET_PROFILES[key]) return V3BET_PROFILES[key];
   const openerClass = OPENER_CLASS[openerPos] || 'CO';       // EP / CO / BTN / SB / BB

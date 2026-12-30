@@ -2682,5 +2682,107 @@ console.log('\n[45] V1.40 位置对应对表 + 范围随街更新 + 隐含赔率
   }
 }
 
+/* ---------------- V1.42：GTO 练习（图谱题库 + 真实求解题库 + 判分 + 选项范围） ---------------- */
+{
+  const P = await import('../js/practice.js');
+  const PU = await import('../js/practice-ui.js');
+  const { PRACTICE_BANK } = await import('../js/practice-bank.js');
+
+  ok('[V1.42] 练习关卡覆盖 RFI / VS 开池 / VS 3Bet / VS 4Bet+ / 翻后 3Bet 底池',
+    P.LESSONS.length >= 20 && P.LESSON_GROUPS.length === 5,
+    `${P.LESSONS.length} 关 / ${P.LESSON_GROUPS.length} 组`);
+
+  /* ① 翻前图谱：VS 3Bet 防守范围与 V1.41 权威应对表一致，且只含开池范围内的牌 */
+  {
+    const c = P.vs3betChart('BTN', 'BB');
+    const open = P.rfiChart('BTN', 9);
+    const v3 = P.V3BET_PROFILES['BTN>BB'];
+    ok('[V1.42] VS 3Bet 题目范围 ⊆ BTN 开池范围',
+      c.heroRange.every(l => open.heroRange.includes(l)), `范围 ${c.heroRange.length} 类`);
+    ok('[V1.42] VS 3Bet 4bet 段与 V3BET_PROFILES.r 一致',
+      v3.r.every(l => (c.freq.get(l) || {}).raise >= 0.99), v3.r.join(' '));
+    ok('[V1.42] VS 3Bet 平跟段与 V3BET_PROFILES.c 一致',
+      v3.c.every(l => (c.freq.get(l) || {}).call >= 0.99), `${v3.c.length} 类`);
+    ok('[V1.42] VS 3Bet 混合段 f 为 50/50 弃跟',
+      v3.f.every(l => Math.abs((c.freq.get(l) || {}).fold - 0.5) < 0.01 && Math.abs((c.freq.get(l) || {}).call - 0.5) < 0.01));
+  }
+
+  /* ② 全部关卡题目：频率向量归一、选项一一对应、主策略判分必为正确/混合 */
+  {
+    let bad = 0, total = 0, wrong = 0;
+    for (const l of P.LESSONS) {
+      const n = l.kind === 'postflop' ? 16 : 24;
+      for (let i = 0; i < n; i++) {
+        const q = P.generateQuestion(l, i);
+        total++;
+        if (!q) { bad++; continue; }
+        const vec = q.chart.vectors.get(q.handLabel);
+        if (!vec || vec.length !== q.options.length) { bad++; continue; }
+        const sum = vec.reduce((a, b) => a + b, 0);
+        if (Math.abs(sum - 1) > 0.02) bad++;
+        const best = vec.indexOf(Math.max(...vec));
+        const g = P.gradeAnswer(q, best);
+        if (g.status === 'wrong') wrong++;
+        const r = P.optionRange(q, best);
+        if (r.effCombos <= 0 || r.pctFull <= 0) bad++;
+      }
+    }
+    ok('[V1.42] 全关卡题目频率归一且选项范围非空', bad === 0, `${total} 题 / 异常 ${bad}`);
+    ok('[V1.42] 主策略作答不会被判「错误」', wrong === 0, `${wrong} 例`);
+  }
+
+  /* ③ 混合策略判分：50/50 混合两选皆「可接受混合」，明显低频率动作判「错误」 */
+  {
+    const l = P.LESSONS.find(x => x.id === 'vs3-btn-bb');
+    let mixFound = false, wrongFound = false;
+    for (let i = 0; i < 40; i++) {
+      const q = P.generateQuestion(l, i);
+      const vec = q.chart.vectors.get(q.handLabel);
+      const best = vec.indexOf(Math.max(...vec));
+      const other = vec.findIndex((v, k) => k !== best && Math.abs(v - vec[best]) <= 0.02);
+      if (other >= 0 && P.gradeAnswer(q, other).status === 'mixed') mixFound = true;
+      const worst = vec.indexOf(Math.min(...vec));
+      if (vec[best] - vec[worst] > 0.2 && P.gradeAnswer(q, worst).status === 'wrong') wrongFound = true;
+    }
+    ok('[V1.42] 混合策略与明显偏离动作判分正确', mixFound && wrongFound, `mix=${mixFound} wrong=${wrongFound}`);
+  }
+
+  /* ④ 翻后题库：全部来自 solveCore 真实输出，逐动作频率与主策略一致 */
+  {
+    const scs = Object.keys(PRACTICE_BANK.scenarios);
+    ok('[V1.42] 翻后题库包含 3bet 底池多街场景', scs.length >= 7, scs.join(' '));
+    let bad = 0, multiRaise = 0;
+    for (const id of scs) {
+      const sc = PRACTICE_BANK.scenarios[id];
+      if (!sc.meta || !sc.meta.source.includes('solveCore') || !(sc.meta.iterations > 0)) bad++;
+      if (sc.options.filter(o => o.freqKey === 'raise').length > 1) multiRaise++;
+      for (const [label, h] of Object.entries(sc.hands)) {
+        if (!Array.isArray(h.strategy) || h.strategy.length !== sc.options.length) { bad++; continue; }
+        const s = h.strategy.reduce((a, x) => a + (x.freq || 0), 0);
+        if (Math.abs(s - 1) > 0.02) bad++;
+      }
+    }
+    ok('[V1.42] 翻后每个手牌的逐动作频率归一且数量与选项严格对齐', bad === 0, `异常 ${bad}`);
+    ok('[V1.42] 多加注档场景保留独立选项（不合并加注与全下）', multiRaise >= 1, `${multiRaise} 个场景`);
+  }
+
+  /* ⑤ UI 渲染：课程地图 / 答题页 / 范围热力图 / 错题本无异常 */
+  {
+    const st = { mastery: {}, mistakes: [], totalAnswered: 0, unlockedAll: true };
+    const map = PU.practiceMapHtml(st);
+    ok('[V1.42] 课程地图渲染关卡、掌握度与解锁状态',
+      map.includes('GTO 练习') && map.includes('VS 3Bet') && map.includes('pr-lesson-card'));
+    const q = P.generateQuestion(P.LESSONS.find(x => x.id === 'vs3-btn-bb'), 0);
+    const g = P.gradeAnswer(q, g0(q));
+    function g0(qq) { return qq.chart.vectors.get(qq.handLabel).indexOf(Math.max(...qq.chart.vectors.get(qq.handLabel))); }
+    const html = PU.practiceDrillHtml(st, { index: 0, rangeIdx: g.bestIndices[0] }, q, g);
+    const range = P.optionRange(q, g.bestIndices[0]);
+    const grid = PU.practiceRangeGridHtml(range, q.handLabel, q.options[g.bestIndices[0]].freqKey);
+    ok('[V1.42] 答题页含牌桌、判分反馈、选项范围与黄框焦点格',
+      html.includes('pr-table') && html.includes('pr-verdict') && html.includes('不同选择代表的范围') && grid.includes('is-focus') && html.includes('第 1 题'));
+    ok('[V1.42] 错题本可渲染', PU.practiceMistakesHtml({ mistakes: [] }).includes('错题本'));
+  }
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);
 if (fail) process.exit(1);

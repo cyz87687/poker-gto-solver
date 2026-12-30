@@ -1,22 +1,24 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.41.0';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.42.0';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.41.0';
+} from './hand.js?v=1.42.0';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.41.0';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.41.0';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.41.0';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.41.0';
-import { solverSizeOptions } from './ui-sizes.js?v=1.41.0';
-import { rangesForDecision } from './range-by-action.js?v=1.41.0';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.41.0';
+} from './db.js?v=1.42.0';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.42.0';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.42.0';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.42.0';
+import { solverSizeOptions } from './ui-sizes.js?v=1.42.0';
+import { rangesForDecision } from './range-by-action.js?v=1.42.0';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.42.0';
+import { LESSONS, lessonById, generateQuestion, gradeAnswer, loadPracticeState, savePracticeState, recordPracticeAnswer } from './practice.js?v=1.42.0';
+import { practiceMapHtml, practiceDrillHtml, practiceMistakesHtml } from './practice-ui.js?v=1.42.0';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -49,7 +51,8 @@ function applyManualEdits(h, edits) {
 }
 
 let wizard = null;
-let ui = { wizTab: 'wizard', resTab: null, period: 'all', filters: { sign: 'all', type: 'all', q: '' }, lib: { q: '', tag: '', fav: false }, act: { street: null, actor: null, bulk: false } };
+let ui = { wizTab: 'wizard', resTab: null, period: 'all', filters: { sign: 'all', type: 'all', q: '' }, lib: { q: '', tag: '', fav: false }, act: { street: null, actor: null, bulk: false }, practice: { index: 0, question: null, grade: null, rangeIdx: null, view: 'map' } };
+let practiceState = loadPracticeState();
 let pendingPick = null;
 let previewResult = null;
 let toastTimer = null;
@@ -99,7 +102,7 @@ function render() {
   const pages = {
     dashboard: renderDashboard, new: renderNew, result: () => renderResult(id),
     sessions: renderSessions, session: () => renderSession(id), stats: renderStats,
-    library: renderLibrary, backup: renderBackup
+    library: renderLibrary, backup: renderBackup, practice: () => renderPractice(id)
   };
   if (name !== 'new') stopLivePreview();
   const fn = pages[name] || renderDashboard;
@@ -123,7 +126,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.41.0', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.42.0', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -1187,7 +1190,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.41.0', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.42.0', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -2057,6 +2060,67 @@ function renderBackup() {
     <div class="fold-body"><div class="small muted">纯静态站点，可直接推送到 GitHub 仓库并开启 GitHub Pages；无后端、无构建步骤。本地预览请通过 HTTP 服务打开（ES Module Worker 不支持 file:// 协议）。</div></div></details>`;
 }
 
+/* ---------------- GTO 练习（V1.42） ---------------- */
+function renderPractice(id = '') {
+  const p = ui.practice;
+  if (id === 'mistakes') {
+    p.view = 'mistakes';
+    app.innerHTML = practiceMistakesHtml(practiceState);
+    return;
+  }
+  const lesson = id ? lessonById(id) : null;
+  if (!lesson) {
+    p.view = 'map'; p.lessonId = null; p.question = null; p.grade = null;
+    app.innerHTML = practiceMapHtml(practiceState);
+    return;
+  }
+  p.view = 'drill';
+  if (p.lessonId !== lesson.id) {
+    p.lessonId = lesson.id; p.index = 0; p.question = null; p.grade = null; p.rangeIdx = null;
+  }
+  if (!p.question) p.question = generateQuestion(lesson, p.index);
+  app.innerHTML = practiceDrillHtml(practiceState, p, p.question, p.grade);
+}
+function handlePracticeAct(act, ds) {
+  const p = ui.practice;
+  if (act === 'pr_open') { go('practice/' + ds.id); return; }
+  if (act === 'pr_map') { p.question = null; p.grade = null; p.rangeIdx = null; go('practice'); return; }
+  if (act === 'pr_mistakes') { go('practice/mistakes'); return; }
+  if (act === 'pr_unlock') {
+    practiceState.unlockedAll = true;
+    savePracticeState(practiceState);
+    render(); toast('已解锁全部关卡，可自由练习');
+    return;
+  }
+  if (act === 'pr_answer') {
+    if (!p.question || p.grade) return;
+    const g = gradeAnswer(p.question, Number(ds.v));
+    practiceState = recordPracticeAnswer(practiceState, p.question, g);
+    p.grade = g; p.rangeIdx = g.bestIndices[0];
+    render();
+    return;
+  }
+  if (act === 'pr_range') { p.rangeIdx = Number(ds.v); render(); return; }
+  if (act === 'pr_next') {
+    const lesson = lessonById(p.lessonId);
+    if (!lesson) return;
+    p.index += 1;
+    p.question = generateQuestion(lesson, p.index);
+    p.grade = null; p.rangeIdx = null;
+    render();
+    return;
+  }
+  if (act === 'pr_retry') { p.grade = null; p.rangeIdx = null; render(); return; }
+  if (act === 'pr_replay') {
+    const lesson = lessonById(ds.lesson);
+    if (!lesson) return;
+    p.lessonId = lesson.id; p.index = Math.max(0, Number(ds.seq) || 0);
+    p.question = generateQuestion(lesson, p.index);
+    p.grade = null; p.rangeIdx = null;
+    go('practice/' + lesson.id);
+  }
+}
+
 /* ---------------- 渲染后处理（Canvas 等） ---------------- */
 let curveHit = null;
 function postRender(name, id) {
@@ -2220,6 +2284,7 @@ function openCardPicker(kind, idx) {
 }
 
 async function handleAct(act, ds, ev) {
+  if (String(act).startsWith('pr_')) { handlePracticeAct(act, ds); return; }
   const id = ds.id, v = ds.v;
   switch (act) {
     case 'go': go(v); break;
@@ -2704,7 +2769,8 @@ async function handleAct(act, ds, ev) {
     case 'clearAll': confirmDialog('清理全部本地数据', '此操作不可撤销：将删除全部对局、手牌、求解结果与设置。建议先导出 JSON 备份。若已开启云端同步，云端数据不会被删除，下次同步会重新拉回。', () => {
       commit(s => { const d = defaultState(); Object.keys(s).forEach(k => delete s[k]); Object.assign(s, d); });
       resetCloudSyncSeen();
-      wizard = null; ui = { wizTab: 'wizard', resTab: null, period: '30d', filters: { sign: 'all', type: 'all', q: '' }, lib: { q: '', tag: '', fav: false }, act: { street: null, actor: null, bulk: false } };
+      wizard = null; ui = { wizTab: 'wizard', resTab: null, period: '30d', filters: { sign: 'all', type: 'all', q: '' }, lib: { q: '', tag: '', fav: false }, act: { street: null, actor: null, bulk: false }, practice: { index: 0, question: null, grade: null, rangeIdx: null, view: 'map' } };
+      practiceState = loadPracticeState();
       go('dashboard'); toast('本地数据已清理');
     }, '确认清理'); break;
     default: break;
@@ -2743,9 +2809,9 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.41.0 · 翻前 / 翻后';
+  $('#versionTag').textContent = 'V1.42.0 · 翻前 / 翻后 · GTO 练习';
   render();
-  // V1.41.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
+  // V1.42.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。
   // 关键：seed 模块 276KB 动态 import 不能阻塞首屏 render —— 否则「新建复盘」向导的初始化
   // 会被推迟到 import 完成，测试/用户在此窗口内的操作会丢失。故放在 render 之后异步执行；
@@ -2754,7 +2820,7 @@ document.addEventListener('change', e => {
   ensureLocalSeed().then(seedRes => {
     if (!seedRes || !seedRes.imported) return;
     const route = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
-    if (!['new', 'result'].includes(route)) render();
+    if (!['new', 'result', 'practice'].includes(route)) render();
   }).catch(e => console.warn('[ledger-seed]', e && e.message ? e.message : e));
   // 云端同步：初始化与首轮同步都不阻塞本地功能（离线 / 未登录 / 域名不匹配时自动降级为本地模式）
   try {
