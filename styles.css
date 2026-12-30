@@ -715,6 +715,24 @@ canvas{max-width:100%;display:block}
 .pr-chip.is-mix{background:#fff6e9;border-color:#f0d8b3}
 .pr-src{font-size:10.5px;color:var(--text-3);margin-top:8px;line-height:1.5}
 .pr-tip{font-size:12px;color:var(--text-3);text-align:center;padding:6px 0}
+/* V1.44.2：答对正反馈弹窗（复用 .modal 遮罩，内容居中二选一） */
+.pr-fb{display:flex;flex-direction:column;gap:10px}
+.pr-fb-hd{display:flex;align-items:flex-start;gap:12px}
+.pr-fb-icon{flex:0 0 42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;background:#eaf9f1;color:#0f6b43;border:1px solid #b8e8ce}
+.pr-fb.is-mix .pr-fb-icon{background:#fff7e6;color:#8a5a06;border-color:#f3d9a4}
+.pr-fb-hd h2{margin:0;font-size:18px;color:#0f6b43}
+.pr-fb.is-mix .pr-fb-hd h2{color:#8a5a06}
+.pr-fb-hd p{margin:2px 0 0;font-size:12.5px;color:var(--text-2)}
+.pr-fb-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px}
+.pr-fb-stats div{display:flex;flex-direction:column;gap:1px}
+.pr-fb-stats span{font-size:11px;color:var(--text-3)}
+.pr-fb-stats b{font-size:14px;font-variant-numeric:tabular-nums}
+.pr-fb-best,.pr-fb-pass{font-size:12px;border-radius:8px;padding:7px 10px;line-height:1.55}
+.pr-fb-best{background:#eaf9f1;border:1px solid #b8e8ce;color:#0f6b43}
+.pr-fb-pass{background:var(--accent-soft);border:1px solid #c9d6ff;color:var(--accent);font-weight:600}
+.pr-fb-prog{font-size:11.5px;color:var(--text-3)}
+.pr-fb-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
+.pr-fb-acts .btn{flex:1 1 130px}
 .pr-mistake-list{display:grid;gap:8px}
 .pr-mistake{width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 13px;box-shadow:var(--shadow)}
 .pr-mistake:hover{border-color:var(--accent)}

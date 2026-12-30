@@ -11,7 +11,7 @@
  *  4. publishableKey 强制精确 Origin 匹配：域名不在白名单时直接降级本地模式并明确提示，不发请求。
  *  5. 离线/未登录时全部功能照常（本地模式），云端只是同步层。
  */
-import { state, commit } from './db.js?v=1.44.1';
+import { state, commit } from './db.js?v=1.44.2';
 
 /* publicConfig —— 来自 workbuddy_cloud_service action=activate 的返回值；
    若应用重建导致 endpoint/key 变化，需同步更新此处（并重新发布以对齐 Origin）。 */
@@ -406,7 +406,7 @@ export async function ensureLocalSeed() {
     }
     // 动态导入种子模块（276KB），仅在本地为空时加载，不影响正常用户的首屏
     let seed;
-    try { seed = (await import('./ledger-seed.js?v=1.44.1')).LEDGER_SEED; }
+    try { seed = (await import('./ledger-seed.js?v=1.44.2')).LEDGER_SEED; }
     catch (e) { return { skipped: 'seed-unavailable', error: e && e.message ? e.message : String(e) }; }
     if (!seed || !Array.isArray(seed.sessions) || !seed.sessions.length) return { skipped: 'seed-empty' };
     commit(st => {

@@ -21,8 +21,8 @@ async function main() {
   const waitFor = async (expr, times = 80) => { for (let i = 0; i < times; i++) { if (await ev(expr)) return true; await sleep(200); } return false; };
   await send('Page.enable'); await send('Runtime.enable');
   const base = `http://127.0.0.1:${PORT}`;
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/index.html?v=1.44.1`)).ok) break; } catch {} await sleep(300); }
-  await send('Page.navigate', { url: `${base}/index.html?v=1.44.1#/practice` });
+  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/index.html?v=1.44.2`)).ok) break; } catch {} await sleep(300); }
+  await send('Page.navigate', { url: `${base}/index.html?v=1.44.2#/practice` });
   await waitFor("!!document.querySelector('.pr-summary')", 100);
   await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__errors=[];window.addEventListener("error",e=>window.__errors.push(String(e.message)));window.addEventListener("unhandledrejection",e=>window.__errors.push("rej:"+String(e.reason)));' });
 

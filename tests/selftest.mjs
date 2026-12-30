@@ -2912,12 +2912,32 @@ console.log('\n[45] V1.40 位置对应对表 + 范围随街更新 + 隐含赔率
     const btnSeat = h.match(/grid-column:5;grid-row:3[^>]*>[\s\S]*?<div class="pr-seat-act">([^<]*)<\/div>/);
     ok('[V1.44.1] BTN 座位显示「加注至 2.5」、BB 显示「加注至 8.5」',
       !!btnSeat && btnSeat[1].includes('加注至 2.5') && h.includes('加注至 8.5'));
-    ok('[V1.44.1] 答对自动下一题 / 答错停留看解析的文案一致',
-      PU.practiceMapHtml({ mastery: {}, mistakes: [] }).includes('答对自动下一题') &&
-      PU.practiceDrillHtml({ mastery: {}, mistakes: [] }, { index: 0 }, q, null).includes('答错会停留展示解析'));
+    ok('[V1.44.1] 题干提示与地图文案一致（答对弹窗二选一 / 答错停留）',
+      PU.practiceMapHtml({ mastery: {}, mistakes: [] }).includes('答对弹出正反馈可选下一题或停留') &&
+      PU.practiceDrillHtml({ mastery: {}, mistakes: [] }, { index: 0 }, q, null).includes('答错会直接停留展示解析'));
     ok('[V1.44.1] parseQidTail 区分随机题种子与固定题题号',
       PU.parseQidTail('rfi-btn#r777').random === true && PU.parseQidTail('rfi-btn#r777').seed === 777 &&
       PU.parseQidTail('rfi-btn#7').seq === 7 && !PU.parseQidTail('rfi-btn#7').random);
+  }
+
+  /* V1.44.2：答对正反馈弹窗 —— 可选「下一题」或「停留看解析」 */
+  {
+    const q = P.generateQuestion(P.LESSONS.find(l => l.id === 'vs3-btn-bb'), 0);
+    const gOk = P.gradeAnswer({ ...q, handLabel: 'AKo' }, q.options.length - 1);
+    const gMix = P.gradeAnswer({ ...q, handLabel: 'AJo' }, 1);
+    const st = { mastery: {}, mistakes: [] };
+    const fOk = PU.practiceFeedbackHtml(q, gOk, st, false);
+    const fMix = PU.practiceFeedbackHtml(q, gMix, st, true);
+    ok('[V1.44.2] 答对弹窗含正反馈标题、手牌/选择/频率与两个按钮',
+      gOk.status === 'correct' && fOk.includes('回答正确') && fOk.includes(q.handLabel) &&
+      fOk.includes('data-act="pr_next"') && fOk.includes('data-act="pr_stay"') &&
+      fOk.includes('停留看解析') && fOk.includes('下一题'));
+    ok('[V1.44.2] 可接受混合弹窗单独文案 + 通关提示',
+      gMix.status === 'mixed' && fMix.includes('可接受混合') &&
+      fMix.includes('is-mix') && fMix.includes('本关已通过'));
+    ok('[V1.44.2] 错误与未计分仍停留解析页（弹窗不参与错误流程）',
+      P.gradeAnswer({ ...q, handLabel: '77' }, q.options.length - 1).status === 'wrong' &&
+      PU.practiceDrillHtml(st, { index: 0, rangeIdx: 0 }, q, P.gradeAnswer({ ...q, handLabel: '77' }, q.options.length - 1)).includes('pr-verdict'));
   }
 }
 

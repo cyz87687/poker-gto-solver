@@ -2,8 +2,8 @@
  * 视觉语言对齐参考图：关卡地图（掌握度 / 训练价值 / 错题本 / 解锁）、
  * 深色牌桌作答、即时对错反馈、每个选择对应的 13×13 手牌范围。
  */
-import { RANKS, SUIT_SYM, SUITS, classLabel, isRed } from './cards.js?v=1.44.1';
-import { LESSONS, LESSON_GROUPS, masteryOf, isLessonUnlocked, isLessonPassed, optionRange, PASS_TARGET } from './practice.js?v=1.44.1';
+import { RANKS, SUIT_SYM, SUITS, classLabel, isRed } from './cards.js?v=1.44.2';
+import { LESSONS, LESSON_GROUPS, masteryOf, isLessonUnlocked, isLessonPassed, optionRange, PASS_TARGET } from './practice.js?v=1.44.2';
 
 const escv = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = v => (Number(v) * 100).toFixed(0) + '%';
@@ -85,7 +85,7 @@ export function practiceMapHtml(state) {
         </button>`;
       }).join('')}</div>`;
   }).join('');
-  return `<div class="page-head"><div><h1>GTO 练习</h1><p class="sub">像做题一样练翻前 3bet 与翻后 3bet 底池 · 每关随机发牌，答对自动下一题，答错停留看解析</p></div>
+  return `<div class="page-head"><div><h1>GTO 练习</h1><p class="sub">像做题一样练翻前 3bet 与翻后 3bet 底池 · 每关随机发牌，答对弹出正反馈可选下一题或停留，答错停留看解析</p></div>
     <div class="row" style="gap:6px">
       <button class="btn sm" data-act="pr_mistakes">错题本 ${mistakes ? `<b class="pr-wrong">${mistakes}</b>` : ''}</button>
       <button class="btn sm" data-act="pr_unlock">${state.unlockedAll ? '已解锁全部' : '解锁全部关卡'}</button>
@@ -96,7 +96,7 @@ export function practiceMapHtml(state) {
     <div><span>错题数</span><b class="${mistakes ? 'pr-wrong' : ''}">${mistakes}</b></div>
     <div><span>总正确率</span><b>${overall == null ? '--' : overall + '%'}</b></div>
   </div>
-  <div class="pr-note">通关规则：每个场景累计答对（含可接受混合）<b>${PASS_TARGET} 道题</b>才算通过并解锁下一关；每道题的牌谱随机生成，翻后牌面由本仓库求解器实时求解。混合策略下与最高频动作差 ≤2pp 的选择判为「可接受混合」。答对或可接受混合自动进入下一题，仅答错停留展示解析与范围。</div>
+  <div class="pr-note">通关规则：每个场景累计答对（含可接受混合）<b>${PASS_TARGET} 道题</b>才算通过并解锁下一关；每道题的牌谱随机生成，翻后牌面由本仓库求解器实时求解。混合策略下与最高频动作差 ≤2pp 的选择判为「可接受混合」。答对或可接受混合弹出正反馈，可选「下一题」或「停留看解析」；答错直接停留展示解析与范围。</div>
   ${groups}`;
 }
 
@@ -284,7 +284,42 @@ export function practiceDrillHtml(state, ui, q, grade) {
     <button class="btn primary" data-act="pr_next">练习下一手 →</button>
     <button class="btn" data-act="pr_retry">重看本题</button>
     <button class="btn ghost" data-act="pr_map">返回关卡</button>
-  </div>` : `<div class="pr-tip">提示：先自己判断，再点选动作。答对或可接受混合会自动进入下一题；答错会停留展示解析、GTO 频率与每个选择对应的手牌范围。</div>`}`;
+  </div>` : `<div class="pr-tip">提示：先自己判断，再点选动作。答对或可接受混合会弹出正反馈，可选「下一题」或「停留看解析」；答错会直接停留展示解析、GTO 频率与每个选择对应的手牌范围。</div>`}`;
+}
+
+/** V1.44.2：答对 / 可接受混合的正反馈弹窗
+ *  由 app.js 的 pr_answer 判分后通过 openModal 弹出，提供「下一题」与「停留看解析」二选一。
+ *  错误与未计分不弹窗，直接停留在解析页（保持原有学习路径）。
+ */
+export function practiceFeedbackHtml(q, grade, state, justPassed) {
+  const m = masteryOf(state, q.lessonId);
+  const isMixed = grade.status === 'mixed';
+  const tone = isMixed ? 'mix' : 'ok';
+  const icon = isMixed ? '◐' : '✓';
+  const title = isMixed ? '可接受混合' : '回答正确';
+  const lead = isMixed
+    ? '这个选择虽非最高频，但落在 GTO 可接受的混合区间内，同样是正确的打法。'
+    : '这个选择是本题的 GTO 主策略，保持这个判断。';
+  const bestNote = grade.bestLabel && grade.bestLabel !== grade.chosenLabel
+    ? `<div class="pr-fb-best">本题主策略：<b>${escv(grade.bestLabel)}</b>（${pct1(grade.bestFreq)}）；你的选择与最高频动作差 ≤2pp，判为等价。</div>`
+    : '';
+  const passNote = justPassed
+    ? `<div class="pr-fb-pass">本关已通过（${PASS_TARGET}/${PASS_TARGET}），下一关已解锁</div>`
+    : '';
+  return `<div class="pr-fb is-${tone}">
+    <div class="pr-fb-hd"><span class="pr-fb-icon">${icon}</span><div><h2>${title}</h2><p>${escv(lead)}</p></div></div>
+    <div class="pr-fb-stats">
+      <div><span>手牌</span><b>${escv(q.handLabel)}</b></div>
+      <div><span>你的选择</span><b>${escv(grade.chosenLabel)}</b></div>
+      <div><span>GTO 频率</span><b>${pct1(grade.chosenFreq)}</b></div>
+    </div>
+    ${bestNote}${passNote}
+    <div class="pr-fb-prog">本关进度 ${Math.min(m.correct, PASS_TARGET)}/${PASS_TARGET} · 正确率 ${m.pct == null ? '--' : m.pct + '%'}</div>
+    <div class="row pr-fb-acts">
+      <button class="btn primary" data-act="pr_next">下一题 →</button>
+      <button class="btn" data-act="pr_stay">停留看解析</button>
+    </div>
+  </div>`;
 }
 
 /** 解析 qid 尾部 → { random, seed, seq }

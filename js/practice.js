@@ -15,20 +15,20 @@
  */
 /* V1.44（P2）：移除未使用的 SUIT_SYM 导入（牌面花色符号由 practice-ui.js 负责渲染）；
  * 顺带把 expandSpec / classIndex 一并清掉（脚本核验均无引用）。 */
-import { RANKS, SUITS, classLabel, emptyMatrix, rankStrength, mulberry32 } from './cards.js?v=1.44.1';
+import { RANKS, SUITS, classLabel, emptyMatrix, rankStrength, mulberry32 } from './cards.js?v=1.44.2';
 import {
   RFI_9MAX, RFI_6MAX, RFI_BB_APPROX, AGGR_3BET, AGGR_4BET, AGGR_5BET,
   DEF_5BET, DEF_6BET, expandProfile, classCombos
-} from './preflop-ranges.js?v=1.44.1';
+} from './preflop-ranges.js?v=1.44.2';
 import {
   V3BET_PROFILES, v3betProfile, coldCallClassWeight, buildColdCallRangeMatrix
-} from './range-by-action.js?v=1.44.1';
-import { deriveState } from './hand.js?v=1.44.1';
-import { presetMatrix } from './cards.js?v=1.44.1';
+} from './range-by-action.js?v=1.44.2';
+import { deriveState } from './hand.js?v=1.44.2';
+import { presetMatrix } from './cards.js?v=1.44.2';
 export { V3BET_PROFILES, v3betProfile };
-import { PRACTICE_BANK } from './practice-bank.js?v=1.44.1';
+import { PRACTICE_BANK } from './practice-bank.js?v=1.44.2';
 /* V1.44（P1-11）：复用 practice-random 的可剥削度分级（该模块不反向依赖本文件，无循环） */
-import { convergenceGrade as convergenceGradeOf } from './practice-random.js?v=1.44.1';
+import { convergenceGrade as convergenceGradeOf } from './practice-random.js?v=1.44.2';
 
 const POS_CLASS = {
   UTG: 'EP', 'UTG+1': 'EP', 'UTG+2': 'EP', LJ: 'EP', HJ: 'EP', MP: 'EP',
