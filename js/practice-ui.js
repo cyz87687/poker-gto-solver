@@ -2,9 +2,9 @@
  * 视觉语言对齐参考图：关卡地图（掌握度 / 训练价值 / 错题本 / 解锁）、
  * 深色牌桌作答、即时对错反馈、每个选择对应的 13×13 手牌范围。
  */
-import { RANKS, SUIT_SYM, SUITS, classLabel, isRed } from './cards.js?v=1.44.3';
-import { LESSONS, LESSON_GROUPS, masteryOf, isLessonUnlocked, isLessonPassed, optionRange, unifiedRangeChart, PASS_TARGET } from './practice.js?v=1.44.3';
-import { classCombos } from './preflop-ranges.js?v=1.44.3';
+import { RANKS, SUIT_SYM, SUITS, classLabel, isRed } from './cards.js?v=1.44.4';
+import { LESSONS, LESSON_GROUPS, masteryOf, isLessonUnlocked, isLessonPassed, optionRange, unifiedRangeChart, PASS_TARGET } from './practice.js?v=1.44.4';
+import { classCombos } from './preflop-ranges.js?v=1.44.4';
 
 const escv = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = v => (Number(v) * 100).toFixed(0) + '%';

@@ -7,11 +7,11 @@
  *  · Hero 与对手范围严格沿用 V1.41 图谱与 rangesForDecision，与正式复盘页同源。
  *  · 浏览器侧由 practice.worker.js 调用本模块，避免阻塞主线程；Node 测试可直接调用。
  */
-import { RANKS, SUITS, parseCard, presetMatrix, emptyMatrix, classLabel, mulberry32 } from './cards.js?v=1.44.3';
-import { solveCore } from './solver-core.js?v=1.44.3';
-import { rangesForDecision, V3BET_PROFILES } from './range-by-action.js?v=1.44.3';
-import { deriveState } from './hand.js?v=1.44.3';
-import { RFI_9MAX, AGGR_3BET, expandProfile, classCombos } from './preflop-ranges.js?v=1.44.3';
+import { RANKS, SUITS, parseCard, presetMatrix, emptyMatrix, classLabel, mulberry32 } from './cards.js?v=1.44.4';
+import { solveCore } from './solver-core.js?v=1.44.4';
+import { rangesForDecision, V3BET_PROFILES } from './range-by-action.js?v=1.44.4';
+import { deriveState } from './hand.js?v=1.44.4';
+import { RFI_9MAX, AGGR_3BET, expandProfile, classCombos } from './preflop-ranges.js?v=1.44.4';
 
 /* V1.44（P2）：mulberry32 统一复用 cards.js 实现并 re-export，保持既有 import 路径不变。
  * 原三处各写一份（cards.js 用 `a |= 0`、另两处用 `>>> 0`），已核验逐位等价但易分叉。 */
@@ -449,7 +449,10 @@ export function buildPostflopQuestion(lesson, seed, opts = {}) {
   if (focus.strategy.length === options.length) vectors.set(handLabel, focus.strategy.map(a => a.freq || 0));
   const chart = {
     freq, heroRange: Array.from(heroLabels), vectors, options,
-    classStrategy, heroRangeMatrix: heroRange, strategyLevel: 'combo',
+    classStrategy, heroRangeMatrix: heroRange,
+    /* V1.44.4：口径标注以求解器是否真的产出逐组合策略为准（OOP 无人下注节点在
+     * V1.44.4 之前 comboStrategy 为空、classStrategy 退回 10 档桶级平均，却仍被标成 combo）。 */
+    strategyLevel: r && r.heatmap && r.heatmap.comboStrategy ? 'combo' : 'bucket',
     title: lesson.title, source: SOURCE, approx: false, scenario: sc, note: sc.note
   };
   return {

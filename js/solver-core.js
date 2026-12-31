@@ -7,11 +7,11 @@
 import {
   matrixToCombos, comboEquityVsRange, bucketize, buildEquityMatrix,
   deckExcluding, mulberry32, hashSeed, cardStr, eval7, classLabel, comboClass, comboStrength
-} from './cards.js?v=1.44.3';
-import { applyArchetypeToRange } from './range-by-action.js?v=1.44.3';
+} from './cards.js?v=1.44.4';
+import { applyArchetypeToRange } from './range-by-action.js?v=1.44.4';
 import {
   ARCHETYPE_PARAMS, rangeConditionParams, foldToRaiseByStreet, streetAdjustedRangeCondition
-} from './archetypes.js?v=1.44.3';
+} from './archetypes.js?v=1.44.4';
 
 export const N_BUCKETS = 10;
 /* V1.15：画像参数集中到 archetypes.js，solver-core 与范围派生层共用同一份口径 */
@@ -1177,9 +1177,12 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
    * 仍会共用桶级平均。这里只记录结构，不改变 focus 本身的求解口径。 */
   const responsesByAction = {};
   const rc = ctx && ctx.rangeCondition;
-  if (rc && ctx.E_call && ctx.E_raise && req.facingBet > 0 && target >= 0 && (req.board || []).length > 0) {
+  /* V1.44.4：不再限制 facingBet > 0 —— 翻后无人下注节点（Hero 先行动：过牌 vs 下注，
+   * OOP 3bet 底池的典型形态）同样需要手牌级条件策略；旧口径直接跳过 → focus 退化成
+   * 10 档桶策略，练习范围表只能拿热力图桶级平均（同一桶多手牌显示完全相同频率）。 */
+  if (rc && ctx.E_call && ctx.E_raise && target >= 0 && (req.board || []).length > 0) {
     const board = req.board || [];
-    const facing = Math.min(req.facingBet, req.stack || Infinity);
+    const facing = Math.min(Math.max(0, Number(req.facingBet) || 0), req.stack || Infinity);
     const pot = req.pot;
     // 范围条件化参数：call 用下注范围(价值+诈唬)，raise 被跟注用「实际会跟注」的子集
     const vc = eqCtx.villainCombos;
@@ -1337,10 +1340,14 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
       betBluffList = bluffGroups.flatMap(g => g.combos).filter(c => !valKeys.has(c[0] * 1000 + c[1]));
       betRule = `按牌力档位切分（价值带 ${Math.round(rc.betValueFrac * 100)}% / 诈唬带 ${Math.round(rc.betBluffFrac * 100)}%，按组合数配比）`;
     }
+    /* V1.44.4：对手响应池 —— 面对下注时是「对手下注范围」(betSet)；
+     * 无人下注（facing=0，Hero 先行动）时是「对手全范围」(vc)：
+     * Hero 下注后，对手用整段范围按底池价格决定跟注 / 加注 / 弃牌。 */
+    const respondPool = facing > 0 ? betSet : vc;
     // 继续范围（旧口径兜底，仅当动作集里没有加注/全下时用于汇报 eqCont）
-    const nCont = Math.max(1, Math.round(betSet.length * (rc.contTopFrac || 0.6)));
-    const contSet = betSet.slice(0, nCont);
-    const eqCall = betSet.length ? comboEquityVsRange(hc, betSet, board, 2048, mulberry32(777)) : eqFocus;
+    const nCont = Math.max(1, Math.round(respondPool.length * (rc.contTopFrac || 0.6)));
+    const contSet = respondPool.slice(0, nCont);
+    const eqCall = respondPool.length ? comboEquityVsRange(hc, respondPool, board, 2048, mulberry32(777)) : eqFocus;
     const eqContLegacy = contSet.length ? comboEquityVsRange(hc, contSet, board, 2048, mulberry32(777)) : eqFocus;
 
     /* V1.22-②③：对手响应模型（价格驱动 + 风格只调节「临界组合」）
@@ -1424,7 +1431,7 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
       // Hero 全下 / 对手后手不足 → 对手无法再加注
       const canReRaise = !isAllIn && Number(req.stack) > invest + 0.5;
       const callSet = [], rrSet = [], marginal = [];
-      for (const c of betSet) {
+      for (const c of respondPool) {
         const ec = eqOf.get(c[0] * 1000 + c[1]);
         if (ec == null) { callSet.push(c); continue; }
         if (ec < needEquity) continue;              // 理性弃牌（物理下限，不入任何继续集合）
@@ -1452,18 +1459,18 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
       const keptMarginal = marginal.slice(0, mKeep);
       const droppedMarginal = marginal.length - mKeep;
       const callCombos = callSet.concat(keptMarginal);
-      const n = betSet.length || 1;
+      const n = respondPool.length || 1;
       // 弃牌 = 价格不划算的组合 + 临界但风格放弃的组合
       // V1.26 修正：betSet − callCombos − rrSet 已包含被风格放弃的临界组合
       //   (droppedMarginal 是 marginal 的子集，而 callCombos 只含 keptMarginal)，
       //   再加一次 droppedMarginal 会让 foldP+callP+rrP > 1（实测 1.092），
       //   直接虚高加注/全下的弃牌收益分支。
-      const foldP = clamp((betSet.length - callCombos.length - rrSet.length) / n, 0, 1);
+      const foldP = clamp((respondPool.length - callCombos.length - rrSet.length) / n, 0, 1);
       const callP = callCombos.length / n;
       const rrP = rrSet.length / n;
       const eqCont = callCombos.length ? comboEquityVsRange(hc, callCombos, board, 2048, mulberry32(777)) : 0;
       const eqRR = rrSet.length ? comboEquityVsRange(hc, rrSet, board, 2048, mulberry32(778)) : 0;
-      const rationalShare = betSet.length ? (callCombos.length + rrSet.length) / betSet.length : 0;
+      const rationalShare = respondPool.length ? (callCombos.length + rrSet.length) / respondPool.length : 0;
       return {
         oppToCall, potIfCall, needEquity, margin, foldP, contFrac: 1 - foldP, callP, rrP,
         respCombos: callCombos.length, eqCont, eqRR, priceContFrac: rationalShare,
@@ -1489,7 +1496,8 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
      */
     let implied = ctx.implied ? (ctx.implied[b] || 0) : 0;
     let impliedOverlap = 0;
-    if (board.length < 5 && board.length > 0) {
+    /* 隐含赔率只影响 CALL EV；facing=0 节点没有跟注动作，跳过采样 */
+    if (facing > 0 && board.length < 5 && board.length > 0) {
       const pool = deckExcluding([...hc, ...board]);
       if (pool.length) {
         const rngImp = mulberry32(hashSeed('implied|' + JSON.stringify(hc) + JSON.stringify(board)));
@@ -1568,7 +1576,7 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
         const amt = a.amount != null ? a.amount : facing;
         return eqCall * (pot + amt) - amt + implied;
       }
-      if (a.type === 'RAISE' || a.type === 'ALLIN') return raiseEvParts(a, i).ev;
+      if (a.type === 'RAISE' || a.type === 'BET' || a.type === 'ALLIN') return raiseEvParts(a, i).ev;
       return 0;
     };
     evs = acts.map((a, i) => evOf(a, i));
@@ -1585,7 +1593,7 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
     sr = roundedFreqs(w.map(x => x / wsum));
     // 诊断：以「EV 最高的加注/全下动作」汇报对手的跟注/弃牌结构（V1.22）
     const raiseDiag = acts.map((a, i) => ({ a, i, ev: evs[i] }))
-      .filter(x => x.a.type === 'RAISE' || x.a.type === 'ALLIN')
+      .filter(x => x.a.type === 'RAISE' || x.a.type === 'BET' || x.a.type === 'ALLIN')
       .sort((x, y) => y.ev - x.ev)[0];
     const respDiag = raiseDiag ? opponentResponse(investOf(raiseDiag.a), raiseDiag.a.type === 'ALLIN') : null;
     const partsDiag = raiseDiag ? raiseEvParts(raiseDiag.a) : null;
@@ -1594,7 +1602,10 @@ function focusStrategy(req, rootNode, acts, combos, hb, eq, pH, eqCtx, ctx, rang
     conditional = { eqCall: Math.round(eqCall * 1000) / 1000, eqCont: Math.round(eqCont * 1000) / 1000,
       impliedBB: Math.round(implied * 100) / 100, bestLabel: acts[best].label, evs: evs.map(v => Math.round(v * 100) / 100),
       responsesByAction,
-      betCombos: betSet.length, contCombos: contSet.length,
+      betCombos: respondPool.length, contCombos: contSet.length,
+      /* V1.44.4：对手响应池组合（facing>0 = 下注范围；facing=0 = 对手全范围），
+       * 供逐组合策略复用同一套「Hero 过牌 / 下注 → 对手跟/弃/加」结构。 */
+      poolCombos: respondPool.map(c => [c[0], c[1]]),
       // V1.32：真实下注范围的真货带 / 假货带（教学卡据此展示，避免与模型脱节）
       betValueList: betValueList.map(c => [c[0], c[1]]),
       betBluffList: betBluffList.map(c => [c[0], c[1]]),
@@ -1678,7 +1689,13 @@ function buildComboStrategies(req, heroCombos, acts, focus, hb, ctx, rangeEv = [
   if (!board.length || !focus || !focus.conditional || !Array.isArray(acts) || !acts.length) return null;
   const c = focus.conditional;
   const seen = new Set(), betSet = [];
-  (c.betValueList || []).concat(c.betBluffList || []).forEach(x => {
+  /* V1.44.4：逐组合 EV 的「对手响应池」—— 面对下注用下注范围（betValueList + betBluffList）；
+   * 无人下注（facing=0，Hero 先行动）用对手全范围 poolCombos：CHECK EV = 对全范围权益 × pot，
+   * BET EV = 对手按价格跟/弃/加三分支（responsesByAction 同源）。 */
+  const poolSrc = (Number(req.facingBet) || 0) > 0
+    ? (c.betValueList || []).concat(c.betBluffList || [])
+    : (c.poolCombos || []);
+  poolSrc.forEach(x => {
     if (!Array.isArray(x) || x.length < 2) return;
     const k = x[0] * 1000 + x[1];
     if (seen.has(k)) return;
@@ -1712,7 +1729,7 @@ function buildComboStrategies(req, heroCombos, acts, focus, hb, ctx, rangeEv = [
         const amt = a.amount != null ? a.amount : facing;
         return eqCall * (pot + amt) - amt + implied;
       }
-      if (a.type === 'RAISE' || a.type === 'ALLIN') {
+      if (a.type === 'RAISE' || a.type === 'BET' || a.type === 'ALLIN') {
         const rp = responses[i];
         if (!rp) return Number(rangeEv[i]) || 0;
         const rng = mulberry32(hashSeed('comboResp|' + seed + '|' + i));

@@ -2982,6 +2982,74 @@ console.log('\n[45] V1.40 位置对应对表 + 范围随街更新 + 隐含赔率
       drill.includes('三路合并范围表') && drill.includes('不在范围') &&
       drill.includes('色带宽度即频率') && drill.includes('pr-three-bar'));
   }
+
+  /* V1.44.4：OOP（无人下注、Hero 先行动：过牌/下注）节点也必须是手牌级策略，
+   * 不再退回 10 档桶级平均（桶级会让同桶多手牌显示完全相同频率，且被误标为 combo）。 */
+  {
+    const PR = await import('../js/practice-random.js');
+    const lesson = P.LESSONS.find(l => l.id === 'post3_flop_oop_a73');
+    const q = PR.buildPostflopQuestion(lesson, 17, { iterations: 20000, maxDurationMs: 600 });
+    const u = P.unifiedRangeChart(q);
+    const li = l => {
+      const a = '23456789TJQKA'.indexOf(l[0]);
+      if (l.length === 2) return [a, a];
+      const b = '23456789TJQKA'.indexOf(l[1]);
+      return l[2] === 's' ? [Math.max(a, b), Math.min(a, b)] : [Math.min(a, b), Math.max(a, b)];
+    };
+    let nonNull = 0;
+    for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) if (q.chart.classStrategy[i][j]) nonNull++;
+    const rows = new Set();
+    for (const h of q.chart.heroRange) {
+      const [x, y] = li(h); const c = u.grid[x][y];
+      rows.add([c.fold, c.call, c.raise].map(v => v.toFixed(2)).join('/'));
+    }
+    const [hi, hj] = li(q.handLabel);
+    const fc = u.grid[hi][hj];
+    const f3 = { fold: 0, call: 0, raise: 0 };
+    q.focus.strategy.forEach(a => {
+      const t = String(a.type).toUpperCase(), f = a.freq || 0;
+      if (t === 'FOLD') f3.fold += f; else if (t === 'CALL' || t === 'CHECK') f3.call += f; else f3.raise += f;
+    });
+    const fsum = f3.fold + f3.call + f3.raise || 1;
+    ok('[V1.44.4] OOP 过牌/下注节点产出手牌级逐组合策略（非桶级平均）',
+      q.options.length === 2 && q.options[0].freqKey === 'call' && q.options[1].freqKey === 'raise' &&
+      q.chart.strategyLevel === 'combo' && u.level === 'combo' && nonNull >= 150 && rows.size >= 8,
+      `nonNull=${nonNull} rows=${rows.size}`);
+    ok('[V1.44.4] OOP 焦点手牌格 = 判分向量 = focus.strategy',
+      Math.abs(fc.call - f3.call / fsum) < 0.005 && Math.abs(fc.raise - f3.raise / fsum) < 0.005 &&
+      Math.abs(fc.call - (q.chart.vectors.get(q.handLabel) || [])[0]) < 0.005);
+    /* 桶级回退时必须如实标注，不能把桶级网格误标成 combo */
+    const fake = { ...q, chart: { ...q.chart, strategyLevel: 'bucket' } };
+    ok('[V1.44.4] strategyLevel=bucket 时 unifiedRangeChart 如实返回 bucket',
+      P.unifiedRangeChart(fake).level === 'bucket');
+
+    /* 翻前全关卡随机牌谱自查：范围表焦点格必须等于判分向量三路频率，且手牌位在合法范围内 */
+    const idxOf = l => {
+      const a = '23456789TJQKA'.indexOf(l[0]);
+      if (l.length === 2) return [a, a];
+      const b = '23456789TJQKA'.indexOf(l[1]);
+      return l[2] === 's' ? [Math.max(a, b), Math.min(a, b)] : [Math.min(a, b), Math.max(a, b)];
+    };
+    let bad = 0, checked = 0;
+    for (const ls of P.LESSONS.filter(x => x.kind !== 'postflop')) {
+      for (let k = 1; k <= 6; k++) {
+        const qq = P.generateRandomQuestion(ls, k * 7919); checked++;
+        const vec = qq && qq.chart.vectors.get(qq.handLabel);
+        if (!Array.isArray(vec) || !vec.length) { bad++; continue; }
+        const tot = vec.reduce((a, b) => a + b, 0);
+        if (Math.abs(tot - 1) > 0.02) { bad++; continue; }
+        const uu = P.unifiedRangeChart(qq);
+        const [i, j] = idxOf(qq.handLabel);
+        const c = uu.grid[i][j];
+        if (!c || !c.inRange) { bad++; continue; }
+        const f = { fold: 0, call: 0, raise: 0 };
+        qq.options.forEach((o, idx) => { f[o.freqKey] += vec[idx]; });
+        for (const key of ['fold', 'call', 'raise']) if (Math.abs(c[key] - f[key] / tot) > 0.005) bad++;
+      }
+    }
+    ok('[V1.44.4] 翻前全关卡随机题：焦点格 = 判分向量三路频率且手牌必在范围内',
+      bad === 0 && checked === 14 * 6, `checked=${checked} bad=${bad}`);
+  }
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`);

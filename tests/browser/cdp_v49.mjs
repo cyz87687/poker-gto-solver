@@ -23,23 +23,23 @@ async function main() {
   const waitFor = async (expr, times = 80) => { for (let i = 0; i < times; i++) { if (await ev(expr)) return true; await sleep(200); } return false; };
   await send('Page.enable'); await send('Runtime.enable');
   const base = `http://127.0.0.1:${PORT}`;
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/index.html?v=1.44.3`)).ok) break; } catch {} await sleep(300); }
+  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/index.html?v=1.44.4`)).ok) break; } catch {} await sleep(300); }
   /* 先完成一次预热导航，再注入错误监听（headless Chrome 首次导航前注入会阻塞 ES Module 加载） */
-  await send('Page.navigate', { url: `${base}/index.html?v=1.44.3#/practice` });
+  await send('Page.navigate', { url: `${base}/index.html?v=1.44.4#/practice` });
   await waitFor("!!document.querySelector('.pr-summary')", 100);
   await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__errors=[];window.addEventListener("error",e=>window.__errors.push(String(e.message)));' });
 
   /* A. 静态源码核查 */
-  const idx = await fetch(`${base}/index.html?v=1.44.3`).then(r => r.text());
-  const practiceSrc = await fetch(`${base}/js/practice.js?v=1.44.3`).then(r => r.text());
-  const bankSrc = await fetch(`${base}/js/practice-bank.js?v=1.44.3`).then(r => r.text());
-  ok('导航新增 GTO 练习入口且版本戳为 1.44.1', idx.includes('data-route="practice"') && idx.includes('?v=1.44.3'));
+  const idx = await fetch(`${base}/index.html?v=1.44.4`).then(r => r.text());
+  const practiceSrc = await fetch(`${base}/js/practice.js?v=1.44.4`).then(r => r.text());
+  const bankSrc = await fetch(`${base}/js/practice-bank.js?v=1.44.4`).then(r => r.text());
+  ok('导航新增 GTO 练习入口且版本戳为 1.44.1', idx.includes('data-route="practice"') && idx.includes('?v=1.44.4'));
   ok('题库由 solveCore 真实求解产出（非编造）', bankSrc.includes('solveCore') && bankSrc.includes('p3_flop_ip_k72') && bankSrc.includes('raiseSplit'));
   ok('判分遵循混合策略与逐动作频率', practiceSrc.includes('gradeAnswer') && practiceSrc.includes('optionRange') && practiceSrc.includes('bestIndices'));
 
   /* B. 课程地图 */
   await ev(`localStorage.clear()`);
-  await send('Page.navigate', { url: `${base}/index.html?v=1.44.3#/practice` });
+  await send('Page.navigate', { url: `${base}/index.html?v=1.44.4#/practice` });
   await waitFor("document.readyState==='complete' && !!document.querySelector('.pr-summary')");
   await sleep(300);
   const map = await ev(`({
