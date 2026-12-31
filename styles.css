@@ -695,7 +695,14 @@ canvas{max-width:100%;display:block}
 .pr-range-card{padding:14px}
 .pr-range-hd h2{font-size:15px;margin:0}
 .pr-range-hd p{margin:2px 0 0}
-.pr-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+/* V1.44.3：三路合并范围表图例 + 按频率占比硬边色带 */
+.pr-legend{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:8px 0 2px;font-size:11px;color:var(--text-2)}
+.pr-legend span{display:inline-flex;align-items:center;gap:5px}
+.pr-legend i{width:10px;height:10px;border-radius:2px;display:inline-block}
+.pr-legend i.is-out{background:repeating-linear-gradient(135deg,#f3f5f8 0 3px,#dfe5ee 3px 6px);border:1px solid var(--line)}
+.pr-legend-note{color:var(--text-3);font-size:10.5px}
+.pr-tabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.pr-tabs-lbl{font-size:11px;color:var(--text-3)}
 .pr-tab{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);padding:6px 10px;font-size:11.5px;color:var(--text-2)}
 .pr-tab i{width:8px;height:8px;border-radius:2px;display:inline-block}
 .pr-tab.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:700}
@@ -703,8 +710,15 @@ canvas{max-width:100%;display:block}
 .pr-range-grid{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:2px;max-width:380px}
 .pr-hdr{font-size:9px;color:var(--text-3);display:flex;align-items:center;justify-content:center;font-family:ui-monospace,monospace}
 .pr-cell{aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:8.5px;font-weight:700;letter-spacing:-.3px;border-radius:2px;white-space:nowrap;overflow:hidden;font-family:ui-monospace,monospace}
-.pr-cell.is-empty{opacity:.65}
+.pr-cell-label{background:rgba(255,255,255,.86);color:#243044;padding:0 2px;border-radius:2px;line-height:1.25}
+.pr-cell.is-out{background:repeating-linear-gradient(135deg,#f3f5f8 0 4px,#e6eaf0 4px 8px)}
+.pr-cell.is-out .pr-cell-label{opacity:.6;background:rgba(255,255,255,.72)}
+.pr-cell.is-hl{box-shadow:inset 0 0 0 1.5px #1c2330}
 .pr-cell.is-focus{box-shadow:0 0 0 2px #f5c518,0 0 0 3px #1c2330;position:relative;z-index:2}
+.pr-cell.is-focus.is-hl{box-shadow:0 0 0 2px #f5c518,0 0 0 3px #1c2330,inset 0 0 0 1.5px #1c2330}
+.pr-three-bar{display:flex;height:9px;border-radius:5px;overflow:hidden;background:var(--surface-2);border:1px solid var(--line)}
+.pr-three-bar i{display:block;height:100%}
+.pr-three-legend{font-size:11px;color:var(--text-2);font-variant-numeric:tabular-nums}
 .pr-range-info{display:flex;flex-direction:column;gap:6px}
 .pr-stat{display:flex;justify-content:space-between;gap:8px;font-size:12px;border-bottom:1px dashed var(--line);padding-bottom:4px}
 .pr-stat span{color:var(--text-2)}

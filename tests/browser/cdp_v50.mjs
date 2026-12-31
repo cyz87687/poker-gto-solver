@@ -21,8 +21,8 @@ async function main() {
   const waitFor = async (expr, times = 80) => { for (let i = 0; i < times; i++) { if (await ev(expr)) return true; await sleep(200); } return false; };
   await send('Page.enable'); await send('Runtime.enable');
   const base = `http://127.0.0.1:${PORT}`;
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/index.html?v=1.44.2`)).ok) break; } catch {} await sleep(300); }
-  await send('Page.navigate', { url: `${base}/index.html?v=1.44.2#/practice` });
+  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/index.html?v=1.44.3`)).ok) break; } catch {} await sleep(300); }
+  await send('Page.navigate', { url: `${base}/index.html?v=1.44.3#/practice` });
   await waitFor("!!document.querySelector('.pr-summary')", 100);
   await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__errors=[];window.addEventListener("error",e=>window.__errors.push(String(e.message)));window.addEventListener("unhandledrejection",e=>window.__errors.push("rej:"+String(e.reason)));' });
 
@@ -38,24 +38,34 @@ async function main() {
   ok('19/20 时显示通关进度且下一关仍锁定',
     m19.txt[0].includes('通关 19/20') && !m19.txt[0].includes('已通过') && m19.locked === 20, JSON.stringify(m19));
 
-  /* B. 范围表色彩：BTN 开池选择加注档后，焦点格与高亮格有真实背景色 */
+  /* B. 三路合并范围表：V1.44.3 起用硬边色带占比表示频率，不再用颜色深浅 */
   await ev("document.querySelector('[data-act=pr_open][data-id=rfi-btn]')?.click(); true"); await sleep(250);
   const cards = await ev(`[...document.querySelectorAll('.pr-opt .pr-opt-label')].map(x=>x.textContent)`);
   ok('BTN 开池随机发牌且含弃牌/加注两档', cards.length === 2 && cards[1].includes('加注'), cards.join(' / '));
   await ev("document.querySelectorAll('.pr-opt')[1]?.click(); true"); await sleep(250);
   await ev("document.querySelectorAll('.pr-tab')[1]?.click(); true"); await sleep(150);
   const grid = await ev(`({
-    focusBg: getComputedStyle(document.querySelector('.pr-cell.is-focus')).backgroundColor,
-    focusColor: getComputedStyle(document.querySelector('.pr-cell.is-focus')).color,
-    colored: [...document.querySelectorAll('.pr-cell')].filter(e=>!e.classList.contains('is-empty')).length,
+    focusBg: getComputedStyle(document.querySelector('.pr-cell.is-focus')).backgroundImage,
+    labelColor: getComputedStyle(document.querySelector('.pr-cell.is-focus .pr-cell-label')).color,
+    colored: [...document.querySelectorAll('.pr-cell:not(.is-out)')].length,
+    hl: document.querySelectorAll('.pr-cell.is-hl').length,
     bad: (document.querySelector('.pr-range-grid')?.innerHTML||'').includes('NaN')
   })`);
-  ok('范围表色值生效（无 NaN、焦点格与高亮格真实着色）',
-    !grid.bad && grid.focusBg === 'rgb(217, 43, 43)' && grid.focusColor === 'rgb(255, 255, 255)' && grid.colored >= 60,
+  ok('范围表色带生效（无 NaN、焦点格硬边红/绿/灰、高亮格真实存在）',
+    !grid.bad && grid.focusBg.includes('linear-gradient') && grid.focusBg.includes('rgb(217, 43, 43)') &&
+    grid.focusBg.includes('rgb(31, 157, 85)') && grid.focusBg.includes('rgb(107, 119, 135)') &&
+    grid.labelColor === 'rgb(36, 48, 68)' && grid.colored >= 60 && grid.hl >= 1,
     JSON.stringify(grid));
+  const beforeHtml = await ev("document.querySelector('.pr-range-grid')?.innerHTML||''");
   await ev("document.querySelectorAll('.pr-tab')[0]?.click(); true"); await sleep(200);
-  const foldBg = await ev("getComputedStyle(document.querySelector('.pr-cell.is-focus')).backgroundColor");
-  ok('切换弃牌档后焦点格按弃牌频率着色', foldBg !== 'rgb(217, 43, 43)' && foldBg !== 'rgba(0, 0, 0, 0)', foldBg);
+  const foldState = await ev(`({
+    bg: getComputedStyle(document.querySelector('.pr-cell.is-focus')).backgroundImage,
+    hl: document.querySelectorAll('.pr-cell.is-hl').length,
+    html: document.querySelector('.pr-range-grid')?.innerHTML||''
+  })`);
+  ok('切换弃牌档后高亮格集合随动作切换且焦点格仍为硬边色带',
+    foldState.bg.includes('linear-gradient') && foldState.hl >= 1 && foldState.html !== beforeHtml,
+    JSON.stringify({ bg: foldState.bg, hl: foldState.hl, changed: foldState.html !== beforeHtml }));
 
   /* C. 确保本题答对，使 19→20，解锁下一关并标记「已通过」 */
   if ((await ev("document.querySelector('.pr-verdict')?.textContent||''")).includes('错误')) {

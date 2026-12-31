@@ -1,24 +1,24 @@
 /* app.js —— SPA 主程序：路由、向导录入、求解队列、结果页、台账、统计、牌谱库、备份 */
-import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.44.2';
+import { RANKS, SUITS, SUIT_SYM, cardStr, cardLabel, isRed, parseCardList, parseCard, presetMatrix, emptyMatrix, RANGE_PRESETS, classLabel, matrixToCombos, rankStrength } from './cards.js?v=1.44.3';
 import {
   STREETS, POS6, POS9, ACTION_TYPES, BUILTIN_TAGS, ARCHETYPES, positionsFor, makeId, defaultHand,
   formatAction, parseHH, validateHand, deriveState, heroDecisionIndices, pendingHeroDecision, serializeHH, handClass, handProfitBB,
   parseActionText, normalizeActionAmounts, solveReadiness, firstToActPostflop,
   stageFromBoard, stageBoardCount, actionFlow
-} from './hand.js?v=1.44.2';
+} from './hand.js?v=1.44.3';
 import {
   initDB, state, commit, persist, saveDraft, clearDraft, upsertSession, removeSession, upsertHand, removeHand,
   bindHand, upsertJob, jobCacheKey, escapeHtml,
   computeStats, sessionNet, sessionBuyin, exportJSON, importJSON, exportSessionsCSV, exportHandHH, downloadText
-} from './db.js?v=1.44.2';
-import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.44.2';
-import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.44.2';
-import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.44.2';
-import { solverSizeOptions } from './ui-sizes.js?v=1.44.2';
-import { rangesForDecision } from './range-by-action.js?v=1.44.2';
-import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.44.2';
-import { LESSONS, lessonById, generateQuestion, generateRandomQuestion, randomSeed, isLessonPassed, PASS_TARGET, gradeAnswer, loadPracticeState, savePracticeState, recordPracticeAnswer } from './practice.js?v=1.44.2';
-import { practiceMapHtml, practiceDrillHtml, practiceFeedbackHtml, practiceMistakesHtml, practiceLoadingHtml } from './practice-ui.js?v=1.44.2';
+} from './db.js?v=1.44.3';
+import { drawCurve, drawBars, renderHeatmapGrid, renderStrategyHeatmap, buildResultImage } from './charts.js?v=1.44.3';
+import { freqItems, freqOverviewHtml, freqCellHtml, freqActionHtml, comboCodesForClass, strategyGrid } from './freq-view.js?v=1.44.3';
+import { solveCore, SOLVE_ITER, CONVERGENCE_TARGETS, STOP_LIMITS } from './solver-core.js?v=1.44.3';
+import { solverSizeOptions } from './ui-sizes.js?v=1.44.3';
+import { rangesForDecision } from './range-by-action.js?v=1.44.3';
+import { initCloudSync, syncNow, syncToCloud, scheduleCloudPush, cloudSignIn, cloudSignOut, cloudStatus, resetCloudSyncSeen, ensureLocalSeed } from './cloud-sync.js?v=1.44.3';
+import { LESSONS, lessonById, generateQuestion, generateRandomQuestion, randomSeed, isLessonPassed, PASS_TARGET, gradeAnswer, loadPracticeState, savePracticeState, recordPracticeAnswer } from './practice.js?v=1.44.3';
+import { practiceMapHtml, practiceDrillHtml, practiceFeedbackHtml, practiceMistakesHtml, practiceLoadingHtml } from './practice-ui.js?v=1.44.3';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -129,7 +129,7 @@ class SolverQueue {
     const run = () => {
       if (typeof Worker === 'undefined') { this.fallback(item); return; }
       let w;
-      try { w = new Worker(new URL('./solver.worker.js?v=1.44.2', import.meta.url), { type: 'module' }); }
+      try { w = new Worker(new URL('./solver.worker.js?v=1.44.3', import.meta.url), { type: 'module' }); }
       catch (e) { this.fallback(item); return; }
       item.worker = w;
       w.onerror = ev => this.fail(item, '求解线程异常：' + (ev.message || '未知错误'));
@@ -1193,7 +1193,7 @@ function runLivePreview(key) {
   }
   finishWorker();
   let w;
-  try { w = new Worker(new URL('./solver.worker.js?v=1.44.2', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./solver.worker.js?v=1.44.3', import.meta.url), { type: 'module' }); }
   catch (e) { finishWorker(); livePreview = { key, status: 'error', result: null, pct: 0, error: '无法启动后台线程' }; render(); return; }
   livePreviewWorker = w;
   w.onmessage = ev => {
@@ -2078,7 +2078,7 @@ function startRandomPostflop(lesson, seed) {
   render();
   const jobId = ++practiceJobId;
   let w;
-  try { w = new Worker(new URL('./practice.worker.js?v=1.44.2', import.meta.url), { type: 'module' }); }
+  try { w = new Worker(new URL('./practice.worker.js?v=1.44.3', import.meta.url), { type: 'module' }); }
   catch (e) { p.loading = false; toast('无法启动随机牌面求解 Worker'); return; }
   practiceWorker = w;
   const finish = (question, err) => {
@@ -2924,7 +2924,7 @@ document.addEventListener('change', e => {
 /* ---------------- 启动 ---------------- */
 (async function boot() {
   await initDB();
-  $('#versionTag').textContent = 'V1.44.2 · 翻前 / 翻后 · GTO 练习';
+  $('#versionTag').textContent = 'V1.44.3 · 翻前 / 翻后 · GTO 练习';
   render();
   // V1.43.0：台账种子是本地数据，启动即无条件落地到本地（不依赖登录/云端），数据立刻可见。
   // 本地已有任何数据时自动跳过，绝不覆盖老大已录内容。

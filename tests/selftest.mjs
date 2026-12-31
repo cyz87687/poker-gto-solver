@@ -2776,10 +2776,9 @@ console.log('\n[45] V1.40 位置对应对表 + 范围随街更新 + 隐含赔率
     const g = P.gradeAnswer(q, g0(q));
     function g0(qq) { return qq.chart.vectors.get(qq.handLabel).indexOf(Math.max(...qq.chart.vectors.get(qq.handLabel))); }
     const html = PU.practiceDrillHtml(st, { index: 0, rangeIdx: g.bestIndices[0] }, q, g);
-    const range = P.optionRange(q, g.bestIndices[0]);
-    const grid = PU.practiceRangeGridHtml(range, q.handLabel, q.options[g.bestIndices[0]].freqKey);
-    ok('[V1.42] 答题页含牌桌、判分反馈、选项范围与黄框焦点格',
-      html.includes('pr-table') && html.includes('pr-verdict') && html.includes('不同选择代表的范围') && grid.includes('is-focus') && html.includes('第 1 题'));
+    const grid = PU.practiceUnifiedGridHtml(P.unifiedRangeChart(q), q.handLabel, q.options[g.bestIndices[0]].freqKey);
+    ok('[V1.42] 答题页含牌桌、判分反馈、三路合并范围表与黄框焦点格',
+      html.includes('pr-table') && html.includes('pr-verdict') && html.includes('三路合并范围表') && grid.includes('is-focus') && html.includes('第 1 题'));
     ok('[V1.42] 错题本可渲染', PU.practiceMistakesHtml({ mistakes: [] }).includes('错题本'));
   }
 }
@@ -2790,18 +2789,19 @@ console.log('\n[45] V1.40 位置对应对表 + 范围随街更新 + 隐含赔率
   const PU = await import('../js/practice-ui.js');
   const PR = await import('../js/practice-random.js');
 
-  /* ① 范围表色值按十六进制两位解析，无 NaN 且三档色调正确 */
+  /* ① 范围表色值按十六进制两位解析，无 NaN 且三档色调正确（V1.44.3 起三路合并硬边色带） */
   {
     const q = P.generateQuestion(P.LESSONS.find(l => l.id === 'rfi-btn'), 0);
     const g = P.gradeAnswer(q, 1);
-    const html = PU.practiceRangeGridHtml(P.optionRange(q, 1), q.handLabel, 'raise');
-    const callHtml = PU.practiceRangeGridHtml(P.optionRange(q, 1), q.handLabel, 'call');
-    const foldHtml = PU.practiceRangeGridHtml(P.optionRange(q, 0), q.handLabel, 'fold');
-    /* V1.44.1：练习范围图配色改为红=加注 / 绿=跟注 / 灰=弃牌（对齐用户提供的参考图），
-     * 跟注色由蓝 rgb(59,91,219) 调整为绿 rgb(31,157,85)。主复盘页频率面板不变。 */
+    const u = P.unifiedRangeChart(q);
+    const html = PU.practiceUnifiedGridHtml(u, q.handLabel, 'raise');
+    const callHtml = PU.practiceUnifiedGridHtml(u, q.handLabel, 'call');
+    const foldHtml = PU.practiceUnifiedGridHtml(u, q.handLabel, 'fold');
+    /* V1.44.1：练习范围图配色改为红=加注 / 绿=跟注 / 灰=弃牌（对齐用户提供的参考图）。
+     * V1.44.3：三路合并到一张表，用硬边色带占比表示频率，不再用 rgb 深浅。 */
     ok('[V1.43] 范围热力图无 NaN 背景且三档色值正确（红加注/绿跟注/灰弃牌）',
-      !html.includes('NaN') && html.includes('rgb(217,43,43)') &&
-      callHtml.includes('rgb(31,157,85)') && foldHtml.includes('rgb(107,119,135)') &&
+      !html.includes('NaN') && !html.includes('rgb(') && html.includes('linear-gradient(') &&
+      html.includes('#d92b2b') && callHtml.includes('#1f9d55') && foldHtml.includes('#6b7787') &&
       g.status !== 'wrong');
     const f = P.optionRange(q, 0), r = P.optionRange(q, 1);
     ok('[V1.43] RFI 弃牌范围覆盖全牌堆，加注与弃牌组合数之和 = 1326',
@@ -2903,7 +2903,7 @@ console.log('\n[45] V1.40 位置对应对表 + 范围随街更新 + 隐含赔率
     const q = P.generateQuestion(P.LESSONS.find(l => l.id === 'vs3-btn-bb'), 0);
     const g = P.gradeAnswer(q, 0);
     const h = PU.practiceDrillHtml({ mastery: {}, mistakes: [] }, { index: 0, rangeIdx: 0 }, q, g);
-    const tabs = [...h.matchAll(/<i style="background:(#[0-9a-f]{6})"><\/i>([^<]+)/g)].map(m => m[1]);
+    const tabs = [...h.matchAll(/<button class="pr-tab[^>]*>\s*<i style="background:(#[0-9a-f]{6})"><\/i>/g)].map(m => m[1]);
     ok('[V1.44.1] 范围图例为灰弃牌 / 绿跟注 / 红加注',
       tabs[0] === '#6b7787' && tabs[1] === '#1f9d55' && tabs[2] === '#d92b2b', JSON.stringify(tabs));
     const seatCount = (h.match(/class="pr-seat(?:\s|")/g) || []).length;
@@ -2938,6 +2938,49 @@ console.log('\n[45] V1.40 位置对应对表 + 范围随街更新 + 隐含赔率
     ok('[V1.44.2] 错误与未计分仍停留解析页（弹窗不参与错误流程）',
       P.gradeAnswer({ ...q, handLabel: '77' }, q.options.length - 1).status === 'wrong' &&
       PU.practiceDrillHtml(st, { index: 0, rangeIdx: 0 }, q, P.gradeAnswer({ ...q, handLabel: '77' }, q.options.length - 1)).includes('pr-verdict'));
+  }
+
+  /* V1.44.3：K57 彩虹面「范围不对」根因修复 + 三路合并比例色块 */
+  {
+    const PR = await import('../js/practice-random.js');
+    const lesson = P.LESSONS.find(l => l.id === 'post3_flop_ip_k72');
+    const q = PR.buildPostflopQuestion(lesson, 1670);
+    const u = P.unifiedRangeChart(q);
+    const li = l => {
+      const a = '23456789TJQKA'.indexOf(l[0]);
+      if (l.length === 2) return [a, a];
+      const b = '23456789TJQKA'.indexOf(l[1]);
+      return l[2] === 's' ? [Math.max(a, b), Math.min(a, b)] : [Math.min(a, b), Math.max(a, b)];
+    };
+    const cellOf = l => u.grid[li(l)[0]][li(l)[1]];
+    ok('[V1.44.3] 随机翻后题使用逐组合手牌级策略（不再取 10 档桶级平均）',
+      u.level === 'combo' && q.chart.classStrategy && q.chart.heroRangeMatrix &&
+      q.options.length === 3 && q.board.map(c => c[0]).sort().join('') === '57K');
+    ok('[V1.44.3] KK/AK 等翻前 4bet 牌标为不在 Hero 范围，不再混作翻牌弃牌',
+      !cellOf('KK').inRange && !cellOf('AKs').inRange && !cellOf('AKo').inRange &&
+      !q.chart.vectors.has('KK') && !q.chart.vectors.has('AKo') && cellOf('KQs').inRange);
+    ok('[V1.44.3] 顶对弱踢脚 K6s 不再与 KQs 同桶全加注；三条频率归一',
+      cellOf('K6s').raise < 0.5 && cellOf('K6s').call > 0.5 &&
+      [...q.chart.vectors.values()].every(v => v.length === q.options.length && Math.abs(v.reduce((a, b) => a + b, 0) - 1) < 0.01));
+    const focusVec = q.chart.vectors.get(q.handLabel);
+    ok('[V1.44.3] 焦点手牌格与判分向量同源',
+      Math.abs(cellOf(q.handLabel).raise - focusVec.reduce((a, b, i) => a + (q.options[i].freqKey === 'raise' ? b : 0), 0)) < 0.002);
+    /* 合成 50% 跟 / 50% 弃的格，校验色带硬边占比而非颜色深浅 */
+    const synth = { grid: Array.from({ length: 13 }, () => new Array(13).fill(null)) };
+    synth.grid[12][12] = { inRange: true, fold: 0.5, call: 0.5, raise: 0 };
+    const synthHtml = PU.practiceUnifiedGridHtml(synth, 'AA', 'call');
+    ok('[V1.44.3] 50% 跟 50% 弃渲染为硬边绿/灰各占一半（无 rgb 深浅渐变）',
+      synthHtml.includes('linear-gradient(135deg,#d92b2b 0% 0.0%,#1f9d55 0.0% 50.0%,#6b7787 50.0% 100%)') &&
+      !synthHtml.includes('rgb('));
+    const allGrid = PU.practiceUnifiedGridHtml(u, q.handLabel, 'call');
+    ok('[V1.44.3] 三路合并表含 169 格 + 斜纹不在范围格 + 黄框焦点格',
+      (allGrid.match(/<div class="pr-cell/g) || []).length === 169 &&
+      allGrid.includes('is-out') && (allGrid.match(/is-focus/g) || []).length === 1 &&
+      allGrid.includes('is-hl'));
+    const drill = PU.practiceDrillHtml({ mastery: {}, mistakes: [] }, { index: 0, rangeIdx: 0 }, q, P.gradeAnswer(q, 1));
+    ok('[V1.44.3] 答题页标题/图例/统计与合并表一致',
+      drill.includes('三路合并范围表') && drill.includes('不在范围') &&
+      drill.includes('色带宽度即频率') && drill.includes('pr-three-bar'));
   }
 }
 

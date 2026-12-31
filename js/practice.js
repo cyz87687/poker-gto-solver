@@ -15,20 +15,20 @@
  */
 /* V1.44（P2）：移除未使用的 SUIT_SYM 导入（牌面花色符号由 practice-ui.js 负责渲染）；
  * 顺带把 expandSpec / classIndex 一并清掉（脚本核验均无引用）。 */
-import { RANKS, SUITS, classLabel, emptyMatrix, rankStrength, mulberry32 } from './cards.js?v=1.44.2';
+import { RANKS, SUITS, classLabel, emptyMatrix, rankStrength, mulberry32 } from './cards.js?v=1.44.3';
 import {
   RFI_9MAX, RFI_6MAX, RFI_BB_APPROX, AGGR_3BET, AGGR_4BET, AGGR_5BET,
   DEF_5BET, DEF_6BET, expandProfile, classCombos
-} from './preflop-ranges.js?v=1.44.2';
+} from './preflop-ranges.js?v=1.44.3';
 import {
   V3BET_PROFILES, v3betProfile, coldCallClassWeight, buildColdCallRangeMatrix
-} from './range-by-action.js?v=1.44.2';
-import { deriveState } from './hand.js?v=1.44.2';
-import { presetMatrix } from './cards.js?v=1.44.2';
+} from './range-by-action.js?v=1.44.3';
+import { deriveState } from './hand.js?v=1.44.3';
+import { presetMatrix } from './cards.js?v=1.44.3';
 export { V3BET_PROFILES, v3betProfile };
-import { PRACTICE_BANK } from './practice-bank.js?v=1.44.2';
+import { PRACTICE_BANK } from './practice-bank.js?v=1.44.3';
 /* V1.44（P1-11）：复用 practice-random 的可剥削度分级（该模块不反向依赖本文件，无循环） */
-import { convergenceGrade as convergenceGradeOf } from './practice-random.js?v=1.44.2';
+import { convergenceGrade as convergenceGradeOf } from './practice-random.js?v=1.44.3';
 
 const POS_CLASS = {
   UTG: 'EP', 'UTG+1': 'EP', 'UTG+2': 'EP', LJ: 'EP', HJ: 'EP', MP: 'EP',
@@ -694,6 +694,50 @@ export function optionRange(question, optionIndex) {
     always: labels.filter(x => x.weight >= 0.9).map(x => x.label),
     mixed: labels.filter(x => x.weight > 0 && x.weight < 0.9).map(x => ({ label: x.label, weight: x.weight }))
   };
+}
+
+/** V1.44.3：三路合并范围表数据源 —— 每格同时给出 弃/跟/加 频率 + 是否在 Hero 范围内。
+ *  随机翻后题用 chart.classStrategy（手牌级逐组合策略均值，与正式复盘页频率详情同源）；
+ *  固化题库 / 翻前题由 chart.vectors 按 freqKey 汇总。
+ *  焦点手牌格一律取 chart.vectors.get(handLabel) 汇总（与判分、频率表同源）。
+ *  inRange=false 的手牌是「翻前不在 Hero 范围内」，不是「在该节点选择弃牌」，UI 用斜纹区分。 */
+export function unifiedRangeChart(q) {
+  const chart = q && q.chart;
+  if (!chart) return null;
+  const opts = chart.options || [];
+  const cs = chart.classStrategy || null;
+  const hm = chart.heroRangeMatrix || null;
+  const heroSet = Array.isArray(chart.heroRange) ? new Set(chart.heroRange) : null;
+  const focusVec = chart.vectors && q.handLabel ? chart.vectors.get(q.handLabel) : null;
+  const vecThree = vec => {
+    const o = { fold: 0, call: 0, raise: 0 };
+    opts.forEach((opt, i) => {
+      const k = opt && opt.freqKey;
+      if (k === 'fold' || k === 'call' || k === 'raise') o[k] += (vec && vec[i]) || 0;
+    });
+    const s = o.fold + o.call + o.raise;
+    return s > 0 ? { fold: o.fold / s, call: o.call / s, raise: o.raise / s } : null;
+  };
+  const grid = Array.from({ length: 13 }, () => new Array(13).fill(null));
+  for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
+    const label = classLabel(i, j);
+    let inRange;
+    if (hm) inRange = ((hm[i] && hm[i][j]) || 0) > 0;
+    /* fullDeck 表示全牌堆都是合法决策空间（如开池题里的「100% 弃牌」是真实答案），
+     * 不能把非开池手牌标成斜纹「不在范围」；优先于 heroRange 判定。 */
+    else if (chart.fullDeck) inRange = true;
+    else if (heroSet) inRange = heroSet.has(label);
+    else inRange = !!(chart.vectors && chart.vectors.has(label));
+    let three = cs && cs[i] && cs[i][j] ? cs[i][j] : vecThree(chart.vectors && chart.vectors.get(label));
+    if (label === q.handLabel && focusVec) three = vecThree(focusVec) || three;
+    grid[i][j] = {
+      inRange: !!inRange,
+      fold: three ? three.fold : 0,
+      call: three ? three.call : 0,
+      raise: three ? three.raise : 0
+    };
+  }
+  return { grid, level: cs ? 'combo' : 'bucket' };
 }
 
 /* ---------------- 掌握度 / 错题本（localStorage，绝不触碰业务台账） ---------------- */

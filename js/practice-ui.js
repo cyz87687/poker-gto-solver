@@ -2,8 +2,9 @@
  * 视觉语言对齐参考图：关卡地图（掌握度 / 训练价值 / 错题本 / 解锁）、
  * 深色牌桌作答、即时对错反馈、每个选择对应的 13×13 手牌范围。
  */
-import { RANKS, SUIT_SYM, SUITS, classLabel, isRed } from './cards.js?v=1.44.2';
-import { LESSONS, LESSON_GROUPS, masteryOf, isLessonUnlocked, isLessonPassed, optionRange, PASS_TARGET } from './practice.js?v=1.44.2';
+import { RANKS, SUIT_SYM, SUITS, classLabel, isRed } from './cards.js?v=1.44.3';
+import { LESSONS, LESSON_GROUPS, masteryOf, isLessonUnlocked, isLessonPassed, optionRange, unifiedRangeChart, PASS_TARGET } from './practice.js?v=1.44.3';
+import { classCombos } from './preflop-ranges.js?v=1.44.3';
 
 const escv = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = v => (Number(v) * 100).toFixed(0) + '%';
@@ -28,27 +29,39 @@ function cardHtml(code) {
   return `<span class="pr-card ${red ? 'red' : ''}">${escv(r)}<small>${escv(sym)}</small></span>`;
 }
 
-/** 13×13 选项范围热力图：颜色深浅 = 该动作频率；黄框 = 当前手牌类别 */
-export function practiceRangeGridHtml(range, focusLabel, toneKey) {
-  const tone = TONE[toneKey] || TONE.raise;
-  const base = toneKey === 'fold' ? [244, 246, 249] : toneKey === 'call' ? [234, 248, 240] : [255, 238, 238];
-  // V1.43：十六进制色值必须按两位一组解析；旧版 \\d+ 对 #d92b2b 只截出 ["92","2"] 导致 NaN 背景
-  const hex = tone.solid.replace('#', '');
-  const solid = [0, 2, 4].map(k => parseInt(hex.slice(k, k + 2), 16));
-  let html = `<div class="pr-range-grid">`;
+/** V1.44.3：三路合并 13×13 范围表 —— 弃/跟/加 在同一张表里。
+ *  每格背景由三段**硬边色带**组成，带宽 = 对应动作频率（绝不用颜色深浅表示频率）：
+ *    左上红=加注 → 中间绿=跟注 → 右下灰=弃牌
+ *  不在 Hero 翻前范围的类别用浅灰斜纹（与「弃牌」严格区分）；黄框 = 本题手牌。
+ *  highlightKind 仅用细描边标出当前选中动作频率 >0 的格，不改变底色占比。 */
+export function practiceUnifiedGridHtml(u, focusLabel, highlightKind) {
+  const C = { raise: TONE.raise.solid, call: TONE.call.solid, fold: TONE.fold.solid };
+  let html = `<div class="pr-range-grid" data-hl="${escv(highlightKind || '')}">`;
   html += '<div class="pr-hdr"></div>';
   for (let j = 12; j >= 0; j--) html += `<div class="pr-hdr">${RANKS[j]}</div>`;
   for (let i = 12; i >= 0; i--) {
     html += `<div class="pr-hdr">${RANKS[i]}</div>`;
     for (let j = 12; j >= 0; j--) {
-      const v = (range.matrix && range.matrix[i] && range.matrix[i][j]) || 0;
       const label = classLabel(i, j);
+      const c = u.grid[i][j];
       const focus = label === focusLabel;
-      const rgb = v > 0 ? base.map((b, k) => Math.round(b + (solid[k] - b) * v)) : [241, 243, 247];
-      const light = v > 0.52;
-      html += `<div class="pr-cell${focus ? ' is-focus' : ''}${v > 0 ? '' : ' is-empty'}"
-        style="background:rgb(${rgb.join(',')});color:${light ? '#fff' : '#243044'}"
-        title="${escv(label)} · ${tone.name} ${pct1(v)}">${escv(label)}</div>`;
+      if (!c) {
+        html += `<div class="pr-cell is-out${focus ? ' is-focus' : ''}" title="${escv(label)} · 无该类别策略数据"><span class="pr-cell-label">${escv(label)}</span></div>`;
+        continue;
+      }
+      /* 细描边标出「该动作 ≥50%」的格，仅作选中动作的视觉定位，不改变底色占比 */
+      const hl = highlightKind && c[highlightKind] >= 0.5;
+      if (!c.inRange) {
+        html += `<div class="pr-cell is-out${focus ? ' is-focus' : ''}"
+          title="${escv(label)} · 不在本题 Hero 翻前范围（未进入该决策节点）"><span class="pr-cell-label">${escv(label)}</span></div>`;
+      } else {
+        const rEnd = Math.max(0, Math.min(100, c.raise * 100));
+        const cEnd = Math.min(100, rEnd + Math.max(0, Math.min(100 - rEnd, c.call * 100)));
+        const bg = `linear-gradient(135deg,${C.raise} 0% ${rEnd.toFixed(1)}%,${C.call} ${rEnd.toFixed(1)}% ${cEnd.toFixed(1)}%,${C.fold} ${cEnd.toFixed(1)}% 100%)`;
+        const tip = `${label} · 加注 ${pct(c.raise)} / 跟注 ${pct(c.call)} / 弃牌 ${pct(c.fold)}`;
+        html += `<div class="pr-cell${focus ? ' is-focus' : ''}${hl ? ' is-hl' : ''}"
+          style="background:${bg}" title="${escv(tip)}"><span class="pr-cell-label">${escv(label)}</span></div>`;
+      }
     }
   }
   return html + '</div>';
@@ -221,7 +234,6 @@ export function practiceDrillHtml(state, ui, q, grade) {
   const bestIdx = grade && Array.isArray(grade.bestIndices) && grade.bestIndices.length ? grade.bestIndices[0] : 0;
   const activeIdx = (ui.rangeIdx != null && ranges[ui.rangeIdx]) ? ui.rangeIdx : bestIdx;
   const shownRange = ranges[activeIdx] || ranges[0];
-  const activeTone = (q.options[activeIdx] || q.options[0]).freqKey;
   const freqOf = i => (grade && grade.freqs ? grade.freqs[i] : null);
 
   const verdict = grade ? ({
@@ -249,6 +261,19 @@ export function practiceDrillHtml(state, ui, q, grade) {
 
   const always = shownRange.always.slice(0, 40).map(x => `<span class="pr-chip">${escv(x)}</span>`).join('');
   const mixed = shownRange.mixed.slice(0, 24).map(x => `<span class="pr-chip is-mix">${escv(x.label)} ${pct(x.weight)}</span>`).join('');
+  const uni = unifiedRangeChart(q);
+  const activeToneKey = (q.options[activeIdx] || q.options[0]).freqKey;
+  const rangeThree = (() => {
+    const o = { fold: 0, call: 0, raise: 0 };
+    for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
+      const c = uni.grid[i][j];
+      if (!c.inRange) continue;
+      const k = classCombos(classLabel(i, j));
+      o.fold += c.fold * k; o.call += c.call * k; o.raise += c.raise * k;
+    }
+    const s = o.fold + o.call + o.raise || 1;
+    return { fold: o.fold / s, call: o.call / s, raise: o.raise / s };
+  })();
 
   return `<div class="pr-head-row">
     <button class="btn sm ghost" data-act="pr_map">← 课程地图</button>
@@ -266,12 +291,26 @@ export function practiceDrillHtml(state, ui, q, grade) {
     </div>` : ''}
   </div>
   ${grade ? `<div class="card pr-range-card">
-    <div class="pr-range-hd"><div><h2>不同选择代表的范围</h2><p class="small muted">${escv(TONE[activeTone].desc)} · 黄框为本题手牌 ${escv(q.handLabel)}</p></div></div>
-    <div class="pr-tabs">${rangeTabs}</div>
+    <div class="pr-range-hd"><div><h2>三路合并范围表</h2><p class="small muted">每格内各色占比 = 该手牌的 GTO 动作频率（红加注 / 绿跟注 / 灰弃牌，色带宽度即频率，无深浅渐变）· 斜纹 = 不在本题 Hero 翻前范围 · 黄框 = 本题手牌 ${escv(q.handLabel)}</p></div></div>
+    <div class="pr-legend">
+      <span><i style="background:${TONE.raise.solid}"></i>加注</span>
+      <span><i style="background:${TONE.call.solid}"></i>跟注</span>
+      <span><i style="background:${TONE.fold.solid}"></i>弃牌</span>
+      <span><i class="is-out"></i>不在范围</span>
+      <span class="pr-legend-note">策略口径：${uni.level === 'combo' ? '逐花色组合手牌级（与频率详情同源）' : '类别级频率表'} · 悬停格可看三路精确百分比 · 细黑框 = 当前选中动作 ≥50% 的格</span>
+    </div>
+    <div class="pr-tabs"><span class="pr-tabs-lbl">右侧清单按动作查看：</span>${rangeTabs}</div>
     <div class="pr-range-body">
-      <div class="pr-grid-wrap">${practiceRangeGridHtml(shownRange, q.handLabel, activeTone)}</div>
+      <div class="pr-grid-wrap">${practiceUnifiedGridHtml(uni, q.handLabel, activeToneKey)}</div>
       <div class="pr-range-info">
-        <div class="pr-stat"><span>等效组合数</span><b>${shownRange.effCombos}</b></div>
+        <div class="pr-lbl" style="margin-top:0">本题 Hero 范围三路总频率（按组合加权）</div>
+        <div class="pr-three-bar">
+          <i style="width:${(rangeThree.raise * 100).toFixed(1)}%;background:${TONE.raise.solid}" title="加注 ${pct(rangeThree.raise)}"></i>
+          <i style="width:${(rangeThree.call * 100).toFixed(1)}%;background:${TONE.call.solid}" title="跟注 ${pct(rangeThree.call)}"></i>
+          <i style="width:${(rangeThree.fold * 100).toFixed(1)}%;background:${TONE.fold.solid}" title="弃牌 ${pct(rangeThree.fold)}"></i>
+        </div>
+        <div class="pr-three-legend">加 ${pct(rangeThree.raise)} · 跟 ${pct(rangeThree.call)} · 弃 ${pct(rangeThree.fold)}</div>
+        <div class="pr-stat"><span>等效组合数（当前动作）</span><b>${shownRange.effCombos}</b></div>
         <div class="pr-stat"><span>占全范围</span><b>${Number(shownRange.pctFull).toFixed(1)}%</b></div>
         <div class="pr-stat"><span>占进入该节点的 Hero 范围</span><b>${Number(shownRange.pctHeroRange).toFixed(1)}%</b></div>
         <div class="pr-lbl">总是使用该动作（≥90%）</div><div class="pr-chips">${always || '<span class="tiny muted">无</span>'}</div>

@@ -7,11 +7,11 @@
  *  · Hero 与对手范围严格沿用 V1.41 图谱与 rangesForDecision，与正式复盘页同源。
  *  · 浏览器侧由 practice.worker.js 调用本模块，避免阻塞主线程；Node 测试可直接调用。
  */
-import { RANKS, SUITS, parseCard, presetMatrix, emptyMatrix, classLabel, mulberry32 } from './cards.js?v=1.44.2';
-import { solveCore } from './solver-core.js?v=1.44.2';
-import { rangesForDecision, V3BET_PROFILES } from './range-by-action.js?v=1.44.2';
-import { deriveState } from './hand.js?v=1.44.2';
-import { RFI_9MAX, AGGR_3BET, expandProfile, classCombos } from './preflop-ranges.js?v=1.44.2';
+import { RANKS, SUITS, parseCard, presetMatrix, emptyMatrix, classLabel, mulberry32 } from './cards.js?v=1.44.3';
+import { solveCore } from './solver-core.js?v=1.44.3';
+import { rangesForDecision, V3BET_PROFILES } from './range-by-action.js?v=1.44.3';
+import { deriveState } from './hand.js?v=1.44.3';
+import { RFI_9MAX, AGGR_3BET, expandProfile, classCombos } from './preflop-ranges.js?v=1.44.3';
 
 /* V1.44（P2）：mulberry32 统一复用 cards.js 实现并 re-export，保持既有 import 路径不变。
  * 原三处各写一份（cards.js 用 `a |= 0`、另两处用 `>>> 0`），已核验逐位等价但易分叉。 */
@@ -268,11 +268,6 @@ export function convergenceGrade(mbb, converged) {
   if (v <= 25) return { level: 'warn', text: '近似收敛' };
   return { level: 'bad', text: '未收敛' };
 }
-function normalizeFreq(f) {
-  const s = (f.fold || 0) + (f.call || 0) + (f.raise || 0);
-  if (s <= 1.0001) return { fold: +(f.fold || 0).toFixed(3), call: +(f.call || 0).toFixed(3), raise: +(f.raise || 0).toFixed(3) };
-  return { fold: +(f.fold / s).toFixed(3), call: +(f.call / s).toFixed(3), raise: +(f.raise / s).toFixed(3) };
-}
 function optionsFromActions(acts) {
   return acts.map(a => {
     if (a.type === 'FOLD') return { key: 'fold', label: '弃牌', freqKey: 'fold', type: a.type };
@@ -280,6 +275,78 @@ function optionsFromActions(acts) {
     if (a.type === 'CALL') return { key: 'call', label: a.label || '跟注', freqKey: 'call', type: a.type };
     return { key: 'raise', label: a.label || '加注', freqKey: 'raise', type: a.type };
   });
+}
+
+/** V1.44.3：13×13 手牌类别三路频率 —— 逐花色组合策略均值（手牌级），不再用 10 档桶级平均。
+ *  根因：旧实现取 r.heatmap.strategy.hero（10 档牌力抽象 CFR 平均），K57 彩虹面上
+ *  K6s（弱踢脚顶对）与 KQs（强顶对）落在同一桶 → 全被判「100% 加注」，
+ *  同花 A 类也按高张桶整齐划一，出现「KK/AK 弃牌、K6s 全加注」的错误范围图。
+ *  solver-core 的 heatmap.comboStrategy 已按每手牌实际成牌/阻挡/对手响应逐组合重算
+ *  （与正式复盘页频率详情同源），这里按类别聚合为练习范围与判分向量，保证两者一致。 */
+function threeWayOfStrategy(strategy) {
+  const o = { fold: 0, call: 0, raise: 0 };
+  (strategy || []).forEach(s => {
+    const t = String((s && s.type) || '').toUpperCase();
+    const f = Number(s && s.freq) || 0;
+    if (t === 'FOLD') o.fold += f;
+    else if (t === 'CALL' || t === 'CHECK') o.call += f;
+    else o.raise += f;
+  });
+  return o;
+}
+function normalizeThree(o) {
+  const s = (o.fold || 0) + (o.call || 0) + (o.raise || 0);
+  if (s <= 0) return null;
+  return {
+    fold: +((o.fold || 0) / s).toFixed(3),
+    call: +((o.call || 0) / s).toFixed(3),
+    raise: +((o.raise || 0) / s).toFixed(3)
+  };
+}
+function comboClassStrategyGrid(r, blocked) {
+  const bucketGrid = r && r.heatmap && r.heatmap.strategy && r.heatmap.strategy.hero;
+  const cs = r && r.heatmap && r.heatmap.comboStrategy;
+  const block = new Set(blocked || []);
+  const out = Array.from({ length: 13 }, () => new Array(13).fill(null));
+  for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
+    const hi = RANKS[i], lo = RANKS[j], codes = [];
+    const add = (a, b) => {
+      if (block.has(a) || block.has(b)) return;
+      const key = a < b ? a + b : b + a;
+      codes.push(key);
+    };
+    if (i === j) {
+      for (let s1 = 0; s1 < 4; s1++) for (let s2 = s1 + 1; s2 < 4; s2++) add(hi + SUITS[s1], hi + SUITS[s2]);
+    } else if (i > j) {
+      for (let s = 0; s < 4; s++) add(hi + SUITS[s], lo + SUITS[s]);
+    } else {
+      for (let s1 = 0; s1 < 4; s1++) for (let s2 = 0; s2 < 4; s2++) if (s1 !== s2) add(lo + SUITS[s1], hi + SUITS[s2]);
+    }
+    let fold = 0, call = 0, raise = 0, n = 0;
+    if (cs) {
+      for (const key of codes) {
+        const v = cs[key];
+        if (!v) continue;
+        fold += v.fold || 0; call += v.call || 0; raise += v.raise || 0; n++;
+      }
+    }
+    if (n) out[i][j] = normalizeThree({ fold: fold / n, call: call / n, raise: raise / n });
+    else if (bucketGrid && bucketGrid[i] && bucketGrid[i][j]) {
+      const cell = bucketGrid[i][j];
+      out[i][j] = normalizeThree(cell);
+    }
+  }
+  /* 焦点手牌格子用 r.focus.strategy（单牌级高精度结果）覆盖，与判分向量、频率表完全一致 */
+  const focus = r && r.focus;
+  if (focus && Array.isArray(focus.strategy) && focus.strategy.length === 2 && Array.isArray(focus.cards) && focus.cards.length === 2) {
+    const [c0, c1] = focus.cards;
+    const a = RANKS.indexOf(c0[0]), b = RANKS.indexOf(c1[0]);
+    const suited = c0[1] === c1[1];
+    const i = a === b ? a : suited ? Math.max(a, b) : Math.min(a, b);
+    const j = a === b ? a : suited ? Math.min(a, b) : Math.max(a, b);
+    out[i][j] = normalizeThree(threeWayOfStrategy(focus.strategy));
+  }
+  return out;
 }
 
 /** 生成一道随机翻后 3bet 底池题（含真实求解的策略网格与逐手牌条件策略）
@@ -345,14 +412,17 @@ export function buildPostflopQuestion(lesson, seed, opts = {}) {
   };
   const r = solveCore(req);
   const options = optionsFromActions(r.actions);
-  const grid = r.heatmap.strategy.hero || [];
+  /* V1.44.3：手牌级三路频率（逐组合策略均值），取代旧版 10 档桶级平均 */
+  const classStrategy = comboClassStrategyGrid(r, board);
   const freq = new Map(), heroLabels = new Set();
   for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
-    const cell = grid[i] && grid[i][j];
-    if (!cell) continue;
+    const three = classStrategy[i][j];
+    if (!three) continue;
     const label = classLabel(i, j);
-    heroLabels.add(label);
-    freq.set(label, normalizeFreq(cell));
+    freq.set(label, three);
+    /* 判分向量与组合统计只覆盖 Hero 翻前范围里的手牌；范围外的手牌在合并表里标斜纹，
+     * 不混作「弃牌范围」（KK/AK 这类牌是翻前 4bet，不是翻牌弃牌）。 */
+    if ((heroRange[i][j] || 0) > 0) heroLabels.add(label);
   }
   const raiseIdx = options.map((o, i) => o.freqKey === 'raise' ? i : -1).filter(i => i >= 0);
   /* 按 raiseIdx 下标取频率：split[k] 天然对应 raiseIdx[k]，长度必然一致 */
@@ -360,7 +430,8 @@ export function buildPostflopQuestion(lesson, seed, opts = {}) {
   const rs = raiseFreqs.reduce((a, b) => a + b, 0);
   const split = rs > 0 ? raiseFreqs.map(x => x / rs) : raiseIdx.map(() => 1 / Math.max(1, raiseIdx.length));
   const vectors = new Map();
-  for (const [label, f] of freq) {
+  for (const label of heroLabels) {
+    const f = freq.get(label);
     const vec = options.map(() => 0);
     options.forEach((o, i) => {
       if (o.freqKey === 'fold') vec[i] = f.fold || 0;
@@ -378,6 +449,7 @@ export function buildPostflopQuestion(lesson, seed, opts = {}) {
   if (focus.strategy.length === options.length) vectors.set(handLabel, focus.strategy.map(a => a.freq || 0));
   const chart = {
     freq, heroRange: Array.from(heroLabels), vectors, options,
+    classStrategy, heroRangeMatrix: heroRange, strategyLevel: 'combo',
     title: lesson.title, source: SOURCE, approx: false, scenario: sc, note: sc.note
   };
   return {
